@@ -1,0 +1,15 @@
+{
+    "name":  "ProducteeV",
+    "pluginKey":  "BoxTodo",
+    "pluginID":  "bx7t0d0plg4k9m2q",
+    "jsMainPath":  "index",
+    "iconPath":  "assets/icon.png",
+    "desc":  "Turn handwritten checkboxes into Supernote To-Do tasks, tick them to complete tasks, and share or export the open task list.",
+    "author":  "kleleu69",
+    "versionName":  "1.0.0",
+    "versionCode":  "1",
+    "uses-permissions":  [
+                             "plugin.permission.FILE:READ",
+                             "plugin.permission.FILE:WRITE"
+                         ]
+}

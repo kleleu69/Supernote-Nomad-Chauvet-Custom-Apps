@@ -1,0 +1,17 @@
+// The Android Kotlin plugin already supplies this plugin implementation.
+// Avoid resolving a separate JVM plugin marker just to run pure routing tests.
+apply plugin: 'org.jetbrains.kotlin.jvm'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+compileKotlin { kotlinOptions.jvmTarget = '1.8' }
+compileTestKotlin { kotlinOptions.jvmTarget = '1.8' }
+
+tasks.register('routingTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.supernote.storagerouter.routing.RoutingTestsKt'
+}
+tasks.named('check') { dependsOn routingTest }

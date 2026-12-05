@@ -1,0 +1,298 @@
+2026.12.04 13:32:40 INFO  Started: Metals version 1.6.9 in folders 'C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main' for client Visual Studio Code 1.149.0.
+2026.12.04 13:32:40 INFO  Memory monitor started
+2026.12.04 13:32:43 WARN  Using H2 2.5.250 which is newer than the version Flyway has been verified with. The latest verified version of H2 is 2.3.232.
+2026.12.04 13:33:57 INFO  running 'C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\gradlew.bat --stacktrace --console=plain --init-script C:\Users\Karim\AppData\Local\Temp\metals4842941475886238115\init-script.gradle bloopInstall'
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>if "Windows_NT" == "Windows_NT" setlocal
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set DIRNAME=C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\ 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>if "C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\" == "" set DIRNAME=. 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set APP_BASE_NAME=gradlew 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set APP_HOME=C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\ 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set CLASSPATH=C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\\gradle\wrapper\gradle-wrapper.jar 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>if defined JAVA_HOME goto findJavaFromJavaHome 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>set JAVA_EXE=C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot/bin/java.exe 
+2026.12.04 13:34:00 INFO  
+2026.12.04 13:34:00 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>"C:\Program Files\Microsoft\jdk-17.0.21.21-hotspot/bin/java.exe" -classpath "C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\\gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain --stacktrace --console=plain --init-script C:\Users\Karim\AppData\Local\Temp\metals4842941475886238115\init-script.gradle bloopInstall 
+2026.12.04 13:34:06 INFO  Starting a Gradle Daemon, 2 busy and 2 incompatible Daemons could not be reused, use --status for details
+2026.12.04 13:35:23 INFO  > Task :configureBloopInstall
+2026.12.04 13:35:23 INFO  > Task :bloopInstall
+2026.12.04 13:35:23 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 13:35:23 INFO  > Task :app:configureBloopInstall
+2026.12.04 13:35:23 INFO  > Task :app:bloopInstall FAILED
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR FAILURE: Build failed with an exception.
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR * What went wrong:
+2026.12.04 13:35:24 ERROR Execution failed for task ':app:bloopInstall'.
+2026.12.04 13:35:24 ERROR > com/android/build/gradle/api/BaseVariant
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR * Try:
+2026.12.04 13:35:24 ERROR > Run with --info or --debug option to get more log output.
+2026.12.04 13:35:24 ERROR > Run with --scan to get full insights.
+2026.12.04 13:35:24 ERROR > Get more help at https://help.gradle.org.
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR * Exception is:
+2026.12.04 13:35:24 ERROR org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:bloopInstall'.
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:148)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:282)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:146)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.execute(ExecuteActionsTaskExecuter.java:134)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.FinalizePropertiesTaskExecuter.execute(FinalizePropertiesTaskExecuter.java:46)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ResolveTaskExecutionModeExecuter.execute(ResolveTaskExecutionModeExecuter.java:51)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.SkipTaskWithNoActionsExecuter.execute(SkipTaskWithNoActionsExecuter.java:57)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.SkipOnlyIfTaskExecuter.execute(SkipOnlyIfTaskExecuter.java:74)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.executeTask(EventFiringTaskExecuter.java:77)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:52)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:78)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter.execute(EventFiringTaskExecuter.java:52)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.LocalTaskNodeExecutor.execute(LocalTaskNodeExecutor.java:42)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:331)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:318)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.lambda$execute$0(DefaultTaskExecutionGraph.java:314)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:314)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:463)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:380)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor.process(DefaultPlanExecutor.java:116)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.executeWithServices(DefaultTaskExecutionGraph.java:138)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.execute(DefaultTaskExecutionGraph.java:123)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.SelectedTaskExecutionAction.execute(SelectedTaskExecutionAction.java:35)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.DryRunBuildExecutionAction.execute(DryRunBuildExecutionAction.java:51)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:54)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:43)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:78)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor.execute(BuildOperationFiringBuildWorkerExecutor.java:40)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildLifecycleController.lambda$executeTasks$10(DefaultBuildLifecycleController.java:313)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.doTransition(StateTransitionController.java:266)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.lambda$tryTransition$8(StateTransitionController.java:177)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultSynchronizer.withLock(DefaultSynchronizer.java:44)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.tryTransition(StateTransitionController.java:177)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildLifecycleController.executeTasks(DefaultBuildLifecycleController.java:304)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildWorkGraphController$DefaultBuildWorkGraph.runWork(DefaultBuildWorkGraphController.java:220)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:264)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:128)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController.doRun(DefaultBuildController.java:181)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController.access$000(DefaultBuildController.java:50)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.lambda$run$0(DefaultBuildController.java:198)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.run(DefaultBuildController.java:198)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
+2026.12.04 13:35:24 ERROR Caused by: java.lang.NoClassDefFoundError: com/android/build/gradle/api/BaseVariant
+2026.12.04 13:35:24 ERROR 	at bloop.integrations.gradle.tasks.BloopInstallTask.runBloopPlugin(BloopInstallTask.scala:68)
+2026.12.04 13:35:24 ERROR 	at bloop.integrations.gradle.tasks.BloopInstallTask.run(BloopInstallTask.scala:41)
+2026.12.04 13:35:24 ERROR 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+2026.12.04 13:35:24 ERROR 	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+2026.12.04 13:35:24 ERROR 	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.reflect.JavaMethod.invoke(JavaMethod.java:125)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.doExecute(StandardTaskAction.java:58)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.execute(StandardTaskAction.java:51)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.execute(StandardTaskAction.java:29)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution$3.run(TaskExecution.java:248)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:29)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:26)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.run(DefaultBuildOperationRunner.java:47)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.run(DefaultBuildOperationExecutor.java:73)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution.executeAction(TaskExecution.java:233)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution.executeActions(TaskExecution.java:216)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution.executeWithPreviousOutputFiles(TaskExecution.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution.execute(TaskExecution.java:166)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep.executeInternal(ExecuteStep.java:105)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep.access$000(ExecuteStep.java:44)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:56)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:78)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:56)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:44)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.execute(RemovePreviousOutputsStep.java:67)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.execute(RemovePreviousOutputsStep.java:37)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CancelExecutionStep.execute(CancelExecutionStep.java:41)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.TimeoutStep.executeWithoutTimeout(TimeoutStep.java:74)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.TimeoutStep.execute(TimeoutStep.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CreateOutputsStep.execute(CreateOutputsStep.java:50)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CreateOutputsStep.execute(CreateOutputsStep.java:28)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CaptureStateAfterExecutionStep.executeDelegateBroadcastingChanges(CaptureStateAfterExecutionStep.java:100)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CaptureStateAfterExecutionStep.execute(CaptureStateAfterExecutionStep.java:72)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CaptureStateAfterExecutionStep.execute(CaptureStateAfterExecutionStep.java:50)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveInputChangesStep.execute(ResolveInputChangesStep.java:40)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveInputChangesStep.execute(ResolveInputChangesStep.java:29)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.BuildCacheStep.executeWithoutCache(BuildCacheStep.java:179)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.BuildCacheStep.lambda$execute$1(BuildCacheStep.java:70)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.Either$Right.fold(Either.java:175)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.caching.CachingState.fold(CachingState.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:68)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:46)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:25)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RecordOutputsStep.execute(RecordOutputsStep.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RecordOutputsStep.execute(RecordOutputsStep.java:22)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipUpToDateStep.executeBecause(SkipUpToDateStep.java:91)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipUpToDateStep.lambda$execute$2(SkipUpToDateStep.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:37)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveChangesStep.execute(ResolveChangesStep.java:65)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveChangesStep.execute(ResolveChangesStep.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:37)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:27)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveCachingStateStep.execute(ResolveCachingStateStep.java:77)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ResolveCachingStateStep.execute(ResolveCachingStateStep.java:38)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:108)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CaptureStateBeforeExecutionStep.execute(CaptureStateBeforeExecutionStep.java:71)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CaptureStateBeforeExecutionStep.execute(CaptureStateBeforeExecutionStep.java:45)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipEmptyWorkStep.executeWithNonEmptySources(SkipEmptyWorkStep.java:177)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipEmptyWorkStep.execute(SkipEmptyWorkStep.java:81)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.SkipEmptyWorkStep.execute(SkipEmptyWorkStep.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RemoveUntrackedExecutionStateStep.execute(RemoveUntrackedExecutionStateStep.java:32)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.RemoveUntrackedExecutionStateStep.execute(RemoveUntrackedExecutionStateStep.java:21)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsStartedStep.execute(MarkSnapshottingInputsStartedStep.java:38)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:23)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CleanupStaleOutputsStep.execute(CleanupStaleOutputsStep.java:75)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.CleanupStaleOutputsStep.execute(CleanupStaleOutputsStep.java:41)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.lambda$execute$2(ExecuteWorkBuildOperationFiringStep.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:38)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.AssignWorkspaceStep.lambda$execute$0(AssignWorkspaceStep.java:32)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.TaskExecution$4.withWorkspace(TaskExecution.java:293)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.AssignWorkspaceStep.execute(AssignWorkspaceStep.java:30)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.AssignWorkspaceStep.execute(AssignWorkspaceStep.java:21)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:37)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:27)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:47)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:34)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:64)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:145)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.execute(ExecuteActionsTaskExecuter.java:134)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.FinalizePropertiesTaskExecuter.execute(FinalizePropertiesTaskExecuter.java:46)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.ResolveTaskExecutionModeExecuter.execute(ResolveTaskExecutionModeExecuter.java:51)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.SkipTaskWithNoActionsExecuter.execute(SkipTaskWithNoActionsExecuter.java:57)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.SkipOnlyIfTaskExecuter.execute(SkipOnlyIfTaskExecuter.java:74)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.executeTask(EventFiringTaskExecuter.java:77)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:55)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:52)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:25 INFO  4 actionable tasks: 4 executed
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:78)
+2026.12.04 13:35:24 ERROR 	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter.execute(EventFiringTaskExecuter.java:52)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.LocalTaskNodeExecutor.execute(LocalTaskNodeExecutor.java:42)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:331)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:318)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.lambda$execute$0(DefaultTaskExecutionGraph.java:314)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:314)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:463)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:380)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.plan.DefaultPlanExecutor.process(DefaultPlanExecutor.java:116)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.executeWithServices(DefaultTaskExecutionGraph.java:138)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.execute(DefaultTaskExecutionGraph.java:123)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.SelectedTaskExecutionAction.execute(SelectedTaskExecutionAction.java:35)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.DryRunBuildExecutionAction.execute(DryRunBuildExecutionAction.java:51)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:54)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:43)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:199)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:78)
+2026.12.04 13:35:24 ERROR 	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor.execute(BuildOperationFiringBuildWorkerExecutor.java:40)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildLifecycleController.lambda$executeTasks$10(DefaultBuildLifecycleController.java:313)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.doTransition(StateTransitionController.java:266)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.lambda$tryTransition$8(StateTransitionController.java:177)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultSynchronizer.withLock(DefaultSynchronizer.java:44)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.model.StateTransitionController.tryTransition(StateTransitionController.java:177)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildLifecycleController.executeTasks(DefaultBuildLifecycleController.java:304)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.build.DefaultBuildWorkGraphController$DefaultBuildWorkGraph.runWork(DefaultBuildWorkGraphController.java:220)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:264)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:128)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController.doRun(DefaultBuildController.java:181)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController.access$000(DefaultBuildController.java:50)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.lambda$run$0(DefaultBuildController.java:198)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+2026.12.04 13:35:24 ERROR 	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.run(DefaultBuildController.java:198)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
+2026.12.04 13:35:24 ERROR Caused by: java.lang.ClassNotFoundException: com.android.build.gradle.api.BaseVariant
+2026.12.04 13:35:24 ERROR 	at org.gradle.internal.classloader.VisitableURLClassLoader$InstrumentingVisitableURLClassLoader.findClass(VisitableURLClassLoader.java:186)
+2026.12.04 13:35:24 ERROR 	... 154 more
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR 
+2026.12.04 13:35:24 ERROR BUILD FAILED in 1m 22s
+2026.12.04 13:35:25 INFO  
+2026.12.04 13:35:25 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>if "1" == "0" goto mainEnd 
+2026.12.04 13:35:25 INFO  
+2026.12.04 13:35:25 INFO  C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android>exit 1 
+2026.12.04 13:35:25 INFO  time: ran 'gradle bloopInstall' in 1m28s
+2026.12.04 13:35:25 ERROR Gradle command failed: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\applefiles-icloud-android\gradlew.bat --stacktrace --console=plain --init-script C:\Users\Karim\AppData\Local\Temp\metals4842941475886238115\init-script.gradle bloopInstall
+2026.12.04 13:35:25 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+déc. 04, 2026 1:41:32 PM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace
+déc. 04, 2026 1:42:21 PM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace
+déc. 04, 2026 2:31:19 PM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace
+2026.12.04 16:57:56 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+2026.12.04 17:03:24 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 19:53:53 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 20:48:55 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+2026.12.04 20:52:26 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 20:52:26 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 21:13:23 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+2026.12.04 21:21:58 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.04 21:21:58 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.05 00:08:18 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+2026.12.05 00:12:15 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.05 00:12:15 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.05 00:24:50 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java
+2026.12.05 00:24:50 WARN  Running javac-semanticdb failed for file:///C:/Users/Karim/Downloads/Supernote-Nomad-Chauvet-Custom-Apps-main/ProducteeV/android/app/src/main/java/com/boxtodo/BoxTodoNativeModule.java. Output:
+
+2026.12.05 00:27:42 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
+2026.12.05 00:30:22 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoNativeModule.java. Using fallback presentation compiler.
