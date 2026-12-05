@@ -1,3 +1,6 @@
+import {headerLines, possibleDateFromLine, recentDates} from './dates';
+import {bboxFromRecognize} from './geometry';
+
 function result(response, operation) {
   if (!response || response.success !== true) {
     throw new Error(`${operation}: ${response?.error?.message || 'Supernote API failed'}`);
@@ -82,8 +85,8 @@ export function summarizePages(pages) {
   return {sentences, limited};
 }
 
-export function deriveDigest(digest, corrections = []) {
-  if (!Array.isArray(digest.pages) || !Array.isArray(corrections)) {
+export function deriveDigest(digest, corrections = [], dateCorrections = []) {
+  if (!Array.isArray(digest.pages) || !Array.isArray(corrections) || !Array.isArray(dateCorrections)) {
     throw new Error('Invalid OCR review data.');
   }
   const byPage = new Map();
@@ -102,9 +105,39 @@ export function deriveDigest(digest, corrections = []) {
     const correction = byPage.get(page.page);
     return {page: page.page, text: correction && correction.source === page.text ? correction.text : page.text};
   });
+  const dateData = {};
+  if (Array.isArray(digest.dateLines) && Array.isArray(digest.dateTitles)) {
+    const confirmed = new Map();
+    for (const correction of dateCorrections) {
+      if (!correction || !Number.isInteger(correction.page) || !Number.isFinite(correction.y) ||
+          typeof correction.source !== 'string' || typeof correction.text !== 'string') {
+        throw new Error('Invalid date correction.');
+      }
+      const key = JSON.stringify([correction.page, correction.y, correction.source]);
+      if (confirmed.has(key)) throw new Error('Duplicate date correction.');
+      confirmed.set(key, correction.text);
+    }
+    const possibleDates = [];
+    const confirmedDates = [];
+    const lines = digest.dateLines.map(line => {
+      const proposal = possibleDateFromLine(line.text);
+      const corrected = confirmed.get(JSON.stringify([line.page, line.y, line.text]));
+      if (proposal && corrected === proposal.text) {
+        confirmedDates.push({page: line.page, y: line.y, source: line.text, ...proposal});
+        return {...line, text: corrected};
+      }
+      if (proposal) possibleDates.push({page: line.page, y: line.y, source: line.text, ...proposal});
+      return line;
+    });
+    dateData.recentDates = recentDates(lines, digest.dateTitles);
+    dateData.possibleDates = possibleDates;
+    dateData.confirmedDates = confirmedDates;
+  }
   return {
     ...digest,
     corrections,
+    dateCorrections,
+    ...dateData,
     references: referenceIndex(pages),
     extracts: pages.filter(page => page.text).map(page => ({
       page: page.page,
@@ -119,6 +152,8 @@ export async function scanNote(path, fileApi, commApi) {
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   const pages = [];
   const headings = [];
+  const titlesForDates = [];
+  const linesForDates = [];
   for (let page = 0; page < count; page++) {
     const elements = result(await fileApi.getElements(page, path), `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
@@ -130,7 +165,7 @@ export async function scanNote(path, fileApi, commApi) {
         .filter(element => element && element.type === 500 && typeof element.textBox?.textContentFull === 'string')
         .map(element => element.textBox.textContentFull);
       let size;
-      if (strokes.length) {
+      if (strokes.length || textBoxes.length) {
         size = result(await fileApi.getPageSize(path, page), `Page size ${page + 1}`);
         if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) {
           throw new Error(`Invalid page size on page ${page + 1}`);
@@ -144,13 +179,40 @@ export async function scanNote(path, fileApi, commApi) {
       };
       const text = [...textBoxes, await recognise(strokes)].join('\n').trim();
       pages.push({page, text});
-      for (const title of titles.filter(item => item && item.style === 1)) {
+      if (size) {
+        for (const line of headerLines(elements, size.height)) {
+          const parts = [];
+          let ink = [];
+          for (const {element} of line.entries.sort((a, b) => a.box.x1 - b.box.x1)) {
+            if (element.type === 0) {
+              ink.push(element);
+            } else {
+              if (ink.length) parts.push(await recognise(ink));
+              ink = [];
+              parts.push(element.textBox.textContentFull || '');
+            }
+          }
+          if (ink.length) parts.push(await recognise(ink));
+          const lineText = parts.join(' ').trim();
+          if (lineText) linesForDates.push({page, y: line.top, text: lineText});
+        }
+      }
+      for (const title of titles.filter(item => item && item.style >= 1 && item.style <= 4)) {
         const nums = new Set(title.controlTrailNums || []);
-        const titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
+        let titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
+        if (!nums.size && [title.X, title.Y, title.width, title.height].every(Number.isFinite) &&
+            title.width > 0 && title.height > 0) {
+          titleStrokes = strokes.filter(stroke => {
+            const box = bboxFromRecognize(stroke.recognizeResult);
+            return box && box.x1 >= title.X - 1 && box.y1 >= title.Y - 1 &&
+              box.x2 <= title.X + title.width + 1 && box.y2 <= title.Y + title.height + 1;
+          });
+        }
         if (!titleStrokes.length) throw new Error(`Could not read a title on page ${page + 1}`);
         const titleText = (await recognise(titleStrokes)).replace(/\s+/g, ' ').trim();
         if (!titleText) throw new Error(`Could not recognize a title on page ${page + 1}`);
-        headings.push({page, text: titleText});
+        if (title.style === 1) headings.push({page, text: titleText});
+        if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: titleText});
       }
     } finally {
       for (const element of elements) {
@@ -162,6 +224,8 @@ export async function scanNote(path, fileApi, commApi) {
     updated: Date.now(),
     headings,
     pages,
+    dateLines: linesForDates,
+    dateTitles: titlesForDates,
   });
 }
 

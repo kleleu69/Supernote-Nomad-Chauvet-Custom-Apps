@@ -4,7 +4,7 @@ import {PluginCommAPI, PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from './src/store';
 import {counts, noteName, openTasks} from './src/geometry';
 import {completeTrackedTask, formatTasksForShare} from './src/tasks';
-import {loadDigests, saveOcrCorrection} from './src/digestStore';
+import {confirmPossibleDate, loadDigests, removeDateConfirmation, saveOcrCorrection} from './src/digestStore';
 import {openNotePage} from './src/navigation';
 
 const {BoxTodoNative} = NativeModules;
@@ -27,6 +27,9 @@ type Digest = {
   pages?: {page: number; text: string}[];
   corrections?: {page: number; source: string; text: string}[];
   summary?: {sentences: {page: number; text: string}[]; limited: boolean};
+  recentDates?: {date: string; text: string; page: number; title: string}[];
+  possibleDates?: {date: string; text: string; source: string; page: number; y: number}[];
+  confirmedDates?: {date: string; text: string; source: string; page: number; y: number}[];
 };
 
 type OcrEdit = {
@@ -53,7 +56,7 @@ function Btn({label, onPress}: {label: string; onPress: () => void}) {
 export default function App(): React.JSX.Element {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [summary, setSummary] = useState({open: 0, overdue: 0});
-  const [view, setView] = useState<'tasks' | 'references' | 'summary' | 'ocr'>('tasks');
+  const [view, setView] = useState<'tasks' | 'references' | 'summary' | 'ocr' | 'dates'>('tasks');
   const [currentPath, setCurrentPath] = useState('');
   const [digest, setDigest] = useState<Digest | null>(null);
   const [ocrEdit, setOcrEdit] = useState<OcrEdit | null>(null);
@@ -140,6 +143,22 @@ export default function App(): React.JSX.Element {
       Alert.alert('ProducteeV', `Could not save OCR correction: ${String(error)}`);
     }
   };
+  const confirmDate = async (item: {page: number; y: number; source: string; text: string}) => {
+    try {
+      await confirmPossibleDate(currentPath, item.page, item.y, item.source, item.text);
+      await refresh();
+    } catch (error) {
+      Alert.alert('ProducteeV', `Could not confirm date: ${String(error)}`);
+    }
+  };
+  const undoDate = async (item: {page: number; y: number; source: string; text: string}) => {
+    try {
+      await removeDateConfirmation(currentPath, item.page, item.y, item.source, item.text);
+      await refresh();
+    } catch (error) {
+      Alert.alert('ProducteeV', `Could not remove confirmation: ${String(error)}`);
+    }
+  };
 
   const now = Date.now();
   return (
@@ -164,6 +183,7 @@ export default function App(): React.JSX.Element {
         <Btn label="References" onPress={() => setView('references')} />
         <Btn label="Note overview" onPress={() => setView('summary')} />
         <Btn label="Review OCR" onPress={() => setView('ocr')} />
+        <Btn label="Recent dates" onPress={() => setView('dates')} />
       </View>
       <ScrollView style={styles.list}>
         {view !== 'tasks' ? (
@@ -209,6 +229,37 @@ export default function App(): React.JSX.Element {
                   <View key={`extract-${extract.page}`} style={styles.row}>
                     <Text style={styles.rowMeta}>{extract.text}</Text>
                     <Btn label={`Page ${extract.page + 1}`} onPress={() => navigateToNotePage(currentPath, extract.page)} />
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {view === 'dates' && digest ? (
+              <View>
+                <Text style={styles.hint}>Dates with a year in the top 20% of pages, newest first. Check OCR results.</Text>
+                {!digest.recentDates ? <Text style={styles.hint}>Refresh the index to find dates.</Text> : null}
+                {digest.recentDates?.length === 0 ? <Text style={styles.hint}>No dated page headers found.</Text> : null}
+                {digest.recentDates?.map((item, i) => (
+                  <View key={`date-${item.page}-${i}`} style={styles.row}>
+                    <Text style={styles.rowTitle}>{item.date}{item.title ? ` · ${item.title}` : ''}</Text>
+                    <Text style={styles.rowMeta}>{item.text}</Text>
+                    <Btn label={`Page ${item.page + 1}`} onPress={() => navigateToNotePage(currentPath, item.page)} />
+                  </View>
+                ))}
+                {digest.possibleDates?.length ? (
+                  <Text style={styles.hint}>Possible dates: check the page before confirming. Numbers may not be dates.</Text>
+                ) : null}
+                {digest.possibleDates?.map((item, i) => (
+                  <View key={`possible-date-${item.page}-${i}`} style={styles.row}>
+                    <Text style={styles.rowTitle}>Possible {item.date} · Page {item.page + 1}</Text>
+                    <Text style={styles.rowMeta}>OCR: {item.source}{'\n'}Suggestion: {item.text}</Text>
+                    <Btn label={`View page ${item.page + 1}`} onPress={() => navigateToNotePage(currentPath, item.page)} />
+                    <Btn label="Confirm this date" onPress={() => confirmDate(item)} />
+                  </View>
+                ))}
+                {digest.confirmedDates?.map((item, i) => (
+                  <View key={`confirmed-date-${item.page}-${i}`} style={styles.row}>
+                    <Text style={styles.rowMeta}>Confirmed {item.date} · Page {item.page + 1} · OCR: {item.source}</Text>
+                    <Btn label="Undo date confirmation" onPress={() => undoDate(item)} />
                   </View>
                 ))}
               </View>

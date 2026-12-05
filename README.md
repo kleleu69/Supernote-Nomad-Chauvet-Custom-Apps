@@ -38,6 +38,10 @@ New tasks link back to their note. To open a task from a note, use the
 ProducteeV panel: automatic links on the handwriting are disabled because the
 device can attach them to the checkbox and prevent writing inside it. Existing
 links are not changed.
+For a task checkbox, lift the pen promptly after closing the square; a pause of
+300 ms or more is left for Snap instead. If pen timing is unavailable, ProducteeV
+reports that it did not create the task. This distinction depends on Snap's
+hold settings and is not guaranteed for every stroke.
 Build the plugin with `ProducteeV/buildPlugin.ps1` and its companion with
 `ProducteeV/companion/build.ps1`. Run tests with `npm test` from `ProducteeV/`.
 
@@ -63,6 +67,10 @@ Supernote's OCR. Corrections are retained but not applied when that page's OCR
 changes; review them again before saving. Recognized page text, corrections,
 and indexes are stored on the device, separately from task state, in
 `MyStyle/producteev-digests.json`. Refresh older indexes to enable these views.
+Recent dates lists up to seven dated headers from the top 20% of pages, with
+page links and the nearest preceding title. If OCR reads slashes as digits,
+possible dates are shown separately: check the page before confirming one.
+Confirmations can be undone and are not applied if the source OCR changes.
 Use the note's plugin toolbar to return to the indexes.
 
 These are plugin views, not entries in the Supernote Digest app, and they do not

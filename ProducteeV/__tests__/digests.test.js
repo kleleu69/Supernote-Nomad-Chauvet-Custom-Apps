@@ -81,6 +81,56 @@ test('scan reads all pages and recognizes first-style titles from their strokes'
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
 });
 
+test('scan indexes dated headers with preceding titles and retains their page', async () => {
+  const box = (text, top) => ({type: 500, textBox: {
+    textContentFull: text, textRect: {left: 20, top, right: 400, bottom: top + 20},
+  }});
+  const titleStroke = {type: 0, uuid: 'title', numInPage: 3};
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(2),
+    getElements: async page => ok(page === 0 ? [titleStroke] : [box('Réunion 05/12/2026 équipe', 30), box('06/12/2026', 500)]),
+    getTitles: async (path, pages) => ok(pages[0] === 0 ? [{style: 2, Y: 40, controlTrailNums: [3]}] : []),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const commApi = {recognizeElements: async () => ok('Project'), recycleElement: jest.fn()};
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.recentDates).toEqual([{
+    date: '2026-12-05', text: 'Réunion 05/12/2026 équipe', page: 1, title: 'Project',
+  }]);
+});
+
+test('matches title strokes by their bounds when the device omits stroke references', async () => {
+  const stroke = (uuid, left, top, right, bottom) => ({
+    type: 0, uuid, recognizeResult: {
+      up_left_point_x: left, up_left_point_y: top,
+      down_right_point_x: right, down_right_point_y: bottom,
+    },
+  });
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(2),
+    getElements: async page => ok(page === 0 ? [
+      stroke('first', 10, 100, 100, 150), stroke('second', 10, 200, 100, 250),
+      stroke('outside', 200, 200, 220, 250),
+    ] : [{type: 500, textBox: {
+      textContentFull: '09/12/2026', textRect: {left: 20, top: 20, right: 200, bottom: 40},
+    }}]),
+    getTitles: async (path, pages) => ok(pages[0] === 0 ? [
+      {style: 1, X: 10, Y: 100, width: 90, height: 50},
+      {style: 2, X: 10, Y: 200, width: 90, height: 50},
+    ] : []),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const commApi = {
+    recognizeElements: async elements => ok(elements.map(element => element.uuid).join(' ')),
+    recycleElement: jest.fn(),
+  };
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.headings).toEqual([{page: 0, text: 'first'}]);
+  expect(digest.recentDates).toEqual([{
+    date: '2026-12-09', text: '09/12/2026', page: 1, title: 'second',
+  }]);
+});
+
 test('a failed page read aborts rather than returning an incomplete digest', async () => {
   const fileApi = {
     getNoteTotalPageNum: async () => ok(1),
@@ -108,6 +158,7 @@ function currentNoteFixture() {
       {type: 500, textBox: {textContentFull: 'Reference 007'}},
     ])),
     getTitles: jest.fn(async () => ok([])),
+    getPageSize: jest.fn(async () => ok({width: 100, height: 100})),
   };
   const commApi = {getCurrentFilePath: jest.fn(async () => ok('/test.note'))};
   const noteApi = {saveCurrentNote: jest.fn(async () => ok(true))};

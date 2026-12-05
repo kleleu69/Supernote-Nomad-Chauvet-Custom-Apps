@@ -20,6 +20,7 @@ import {
 } from 'sn-plugin-lib';
 import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
+import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {createIdleScheduler, scanCurrentNote} from './src/digests';
 import {saveDigest} from './src/digestStore';
 import {
@@ -34,7 +35,6 @@ import {
   findTickedTask,
   isBoxSized,
   isCheckMark,
-  isSquareGeometry,
   isSquarePath,
   isTickInBox,
   linkInfo,
@@ -326,10 +326,7 @@ async function classify(el, s) {
   let b = null;
   let box = false;
   let pts = null;
-  if (el.type === 700 && el.geometry) {
-    b = bboxOfPoints(el.geometry.points);
-    box = isSquareGeometry(el.geometry);
-  } else if (el.type === 0) {
+  if (el.type === 0) {
     b = bboxFromRecognize(el.recognizeResult);
     if (!b) {
       pts = await strokePixels(el);
@@ -359,7 +356,8 @@ let busy = false;
 let lastDailyCheck = '';
 let lastContextCheck = 0;
 let lastNotePath = '';
-async function handlePenUp(els) {
+const penTiming = new PenTiming();
+async function handlePenUp(els, timingTicket) {
   if (busy || !Array.isArray(els) || !els.length) {
     recycleRaw(els);
     return;
@@ -406,6 +404,20 @@ async function handlePenUp(els) {
       }
     }
     if (!hit.box) return;
+    let holdMs = penTiming.duration(timingTicket, Date.now());
+    if (holdMs === null) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      holdMs = penTiming.duration(timingTicket, Date.now());
+    }
+    if (holdMs === null) {
+      blog('[box] pen timing unavailable; task not created');
+      toast('ProducteeV could not check pen timing; task not created.');
+      return;
+    }
+    if (holdMs >= SNAP_HOLD_MS) {
+      blog(`[box] held ${holdMs} ms; left for Snap`);
+      return;
+    }
     blog(`[box] candidate p${page0} ${JSON.stringify(hit.bbox)}`);
     await createFromBox(path, page0, hit.bbox);
   } catch (e) {
@@ -417,11 +429,17 @@ async function handlePenUp(els) {
   }
 }
 
+PluginManager.registerMotionListener(1, {
+  onMsg(event) {
+    penTiming.record(event, Date.now());
+  },
+});
+
 PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {
     noteActivityVersion++;
     scheduleNoteDigest();
-    handlePenUp(els);
+    handlePenUp(els, penTiming.ticket());
   },
 });
 

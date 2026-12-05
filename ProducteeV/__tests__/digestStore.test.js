@@ -112,3 +112,43 @@ test('a failed write is reported and does not block a later update', async () =>
   await expect(saveDigest('/first.note', {})).rejects.toThrow('storage unavailable');
   await expect(saveDigest('/second.note', {})).resolves.toBeUndefined();
 });
+
+test('requires confirmation of ambiguous dates, preserves it on rescan and allows undo', async () => {
+  let contents = null;
+  mockReadText.mockImplementation(async () => contents);
+  mockWriteText.mockImplementation(async (_expected, text) => { contents = text; return true; });
+  const {saveDigest, confirmPossibleDate, removeDateConfirmation} = require('../src/digestStore');
+  const scan = {
+    pages: [{page: 0, text: '0711212026'}], dateLines: [{page: 0, y: 30, text: '0711212026'}],
+    dateTitles: [],
+  };
+  await saveDigest('/note', scan);
+  let digest = JSON.parse(contents)['/note'];
+  expect(digest.recentDates).toEqual([]);
+  expect(digest.possibleDates[0].date).toBe('2026-12-07');
+  await expect(confirmPossibleDate('/note', 0, 30, '0711212026', '07/11/2026')).rejects.toThrow('changed');
+  await confirmPossibleDate('/note', 0, 30, '0711212026', '07/12/2026');
+  await saveDigest('/note', scan);
+  digest = JSON.parse(contents)['/note'];
+  expect(digest.recentDates[0].date).toBe('2026-12-07');
+  expect(digest.possibleDates).toEqual([]);
+  await removeDateConfirmation('/note', 0, 30, '0711212026', '07/12/2026');
+  digest = JSON.parse(contents)['/note'];
+  expect(digest.recentDates).toEqual([]);
+  expect(digest.possibleDates).toHaveLength(1);
+});
+
+test('does not apply a date confirmation to changed OCR', async () => {
+  let contents = null;
+  mockReadText.mockImplementation(async () => contents);
+  mockWriteText.mockImplementation(async (_expected, text) => { contents = text; return true; });
+  const {saveDigest, confirmPossibleDate} = require('../src/digestStore');
+  const scan = text => ({pages: [{page: 0, text}], dateLines: [{page: 0, y: 30, text}], dateTitles: []});
+  await saveDigest('/note', scan('0711212026'));
+  await confirmPossibleDate('/note', 0, 30, '0711212026', '07/12/2026');
+  await saveDigest('/note', scan('0811212026'));
+  const digest = JSON.parse(contents)['/note'];
+  expect(digest.recentDates).toEqual([]);
+  expect(digest.possibleDates[0].date).toBe('2026-12-08');
+  await expect(confirmPossibleDate('/note', 0, 30, '0711212026', '07/12/2026')).rejects.toThrow('changed');
+});

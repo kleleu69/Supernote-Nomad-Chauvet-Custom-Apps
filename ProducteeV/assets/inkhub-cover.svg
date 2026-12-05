@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1404" height="1872" viewBox="0 0 1404 1872">
+  <rect width="1404" height="1872" fill="#fff"/>
+  <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="45" y="45" width="1314" height="1782" rx="45" stroke-width="8"/>
+    <rect x="62" y="62" width="1280" height="1748" rx="36" stroke-width="2"/>
+    <path d="M118 186h1168M118 1435h1168" stroke-width="4"/>
+    <path d="M125 291l18 -24 17 24M1230 298l17 -25 18 25M1225 146l12 -20 12 20M167 144l12 -20 12 20" stroke-width="4"/>
+    <path d="M173 520q-24 0 -29 25M1231 534q28 4 33 34" stroke-width="5"/>
+  </g>
+  <g fill="#000" font-family="Arial, sans-serif">
+    <text x="702" y="148" text-anchor="middle" font-size="32" font-weight="bold" letter-spacing="8">A LITTLE PLUGIN FOR BIG IDEAS</text>
+    <text x="702" y="360" text-anchor="middle" font-size="132" font-weight="900">ProducteeV</text>
+    <text x="702" y="432" text-anchor="middle" font-size="43">Make your notes do things.</text>
+  </g>
+  <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="187" y="547" width="1030" height="655" rx="26" stroke-width="7"/>
+    <path d="M232 687h939M232 835h939M232 983h939" stroke-width="3"/>
+    <rect x="1039" y="594" width="64" height="64" rx="4" stroke-width="7"/>
+    <rect x="1039" y="738" width="64" height="64" rx="4" stroke-width="7"/>
+    <path d="M1050 766l16 16 31 -38" stroke-width="8"/>
+    <rect x="1039" y="883" width="64" height="64" rx="4" stroke-width="7"/>
+    <path d="M287 1062q-43 60 14 90M304 1152l-4 -21M304 1152l-22 -4" stroke-width="5"/>
+    <path d="M1103 1080q44 22 17 69M1120 1149l-3 -21M1120 1149l20 -8" stroke-width="5"/>
+  </g>
+  <g fill="#000" font-family="Arial, sans-serif">
+    <text x="268" y="641" font-size="46">Write the next great idea</text>
+    <text x="268" y="785" font-size="46">Turn a note into a task</text>
+    <text x="268" y="930" font-size="46">Come back to this page</text>
+    <text x="702" y="1111" text-anchor="middle" font-size="30" font-style="italic">Tiny boxes. Big plans.</text>
+    <text x="702" y="1290" text-anchor="middle" font-size="44" font-weight="bold">WRITE  ·  CHECK  ·  DO</text>
+    <text x="702" y="1360" text-anchor="middle" font-size="31">Handwriting meets your Supernote To-Do list</text>
+    <text x="702" y="1533" text-anchor="middle" font-size="37" font-weight="bold">HOW IT WORKS</text>
+    <text x="702" y="1605" text-anchor="middle" font-size="33">Write a task, then draw a small square on its right.</text>
+    <text x="702" y="1660" text-anchor="middle" font-size="33">Tick the square when you are done.</text>
+    <text x="702" y="1750" text-anchor="middle" font-size="25" letter-spacing="4">MADE FOR SUPERNOTE</text>
+  </g>
+</svg>
