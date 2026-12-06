@@ -21,6 +21,7 @@ jest.mock('react-native', () => ({
   TurboModuleRegistry: {get: () => ({recycleElement: jest.fn()})},
 }));
 jest.mock('../App', () => () => null);
+jest.mock('../src/features', () => ({GESTURE_TIMING_ENABLED: true}));
 jest.mock('../src/store', () => ({
   loadState: async () => mockState,
   updateState: async fn => {

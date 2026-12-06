@@ -147,13 +147,15 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
   };
 }
 
-export async function scanNote(path, fileApi, commApi) {
+export async function scanNote(path, fileApi, commApi, onProgress) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
+  if (onProgress) onProgress(0, count);
   const pages = [];
   const headings = [];
   const titlesForDates = [];
   const linesForDates = [];
+  const issues = new Map();
   for (let page = 0; page < count; page++) {
     const elements = result(await fileApi.getElements(page, path), `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
@@ -171,14 +173,28 @@ export async function scanNote(path, fileApi, commApi) {
           throw new Error(`Invalid page size on page ${page + 1}`);
         }
       }
-      const recognise = async selected => {
+      const warn = part => {
+        if (!issues.has(page)) issues.set(page, new Set());
+        issues.get(page).add(part);
+      };
+      const recognise = async (selected, part) => {
         if (!selected.length) return '';
-        const text = result(await commApi.recognizeElements(selected, size), `Recognition on page ${page + 1}`);
+        const response = await commApi.recognizeElements(selected, size);
+        if (response?.success === false && response.error?.code === 117) {
+          warn(part);
+          return null;
+        }
+        const text = result(response, `Recognition on page ${page + 1}`);
+        if (text === null) {
+          warn(part);
+          return null;
+        }
         if (typeof text !== 'string') throw new Error(`Invalid recognition result on page ${page + 1}`);
         return text;
       };
-      const text = [...textBoxes, await recognise(strokes)].join('\n').trim();
-      pages.push({page, text});
+      const handwriting = await recognise(strokes, 'handwriting');
+      const text = [...textBoxes, handwriting || ''].join('\n').trim();
+      pages.push({page, text, ...(handwriting === null ? {recognitionUnavailable: true} : {})});
       if (size) {
         for (const line of headerLines(elements, size.height)) {
           const parts = [];
@@ -187,12 +203,12 @@ export async function scanNote(path, fileApi, commApi) {
             if (element.type === 0) {
               ink.push(element);
             } else {
-              if (ink.length) parts.push(await recognise(ink));
+              if (ink.length) parts.push((await recognise(ink, 'dated headers')) || '');
               ink = [];
               parts.push(element.textBox.textContentFull || '');
             }
           }
-          if (ink.length) parts.push(await recognise(ink));
+          if (ink.length) parts.push((await recognise(ink, 'dated headers')) || '');
           const lineText = parts.join(' ').trim();
           if (lineText) linesForDates.push({page, y: line.top, text: lineText});
         }
@@ -208,9 +224,16 @@ export async function scanNote(path, fileApi, commApi) {
               box.x2 <= title.X + title.width + 1 && box.y2 <= title.Y + title.height + 1;
           });
         }
-        if (!titleStrokes.length) throw new Error(`Could not read a title on page ${page + 1}`);
-        const titleText = (await recognise(titleStrokes)).replace(/\s+/g, ' ').trim();
-        if (!titleText) throw new Error(`Could not recognize a title on page ${page + 1}`);
+        if (!titleStrokes.length) {
+          warn('titles');
+          continue;
+        }
+        const recognizedTitle = await recognise(titleStrokes, 'titles');
+        const titleText = (recognizedTitle || '').replace(/\s+/g, ' ').trim();
+        if (!titleText) {
+          warn('titles');
+          continue;
+        }
         if (title.style === 1) headings.push({page, text: titleText});
         if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: titleText});
       }
@@ -219,6 +242,7 @@ export async function scanNote(path, fileApi, commApi) {
         if (element?.uuid) commApi.recycleElement(element.uuid);
       }
     }
+    if (onProgress && ((page + 1) % 10 === 0 || page + 1 === count)) onProgress(page + 1, count);
   }
   return deriveDigest({
     updated: Date.now(),
@@ -226,10 +250,11 @@ export async function scanNote(path, fileApi, commApi) {
     pages,
     dateLines: linesForDates,
     dateTitles: titlesForDates,
+    warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
   });
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion) {
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress) {
   const version = activityVersion();
   const currentPath = () => commApi.getCurrentFilePath().then(response => result(response, 'Current note'));
   if (await currentPath() !== path) throw new Error('The active note changed before indexing');
@@ -238,7 +263,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   }
   if (version !== activityVersion()) throw new Error('The note changed while indexing; try again');
   const revision = await native.noteRevision(path);
-  const digest = await scanNote(path, fileApi, commApi);
+  const digest = await scanNote(path, fileApi, commApi, onProgress);
   if (version !== activityVersion() || await currentPath() !== path ||
       revision !== await native.noteRevision(path) || version !== activityVersion()) {
     throw new Error('The note changed while indexing; try again');

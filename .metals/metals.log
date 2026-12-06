@@ -305,3 +305,8 @@ INFOS: Unsupported notification method: $/setTrace
 2026.12.05 01:00:31 INFO  Memory monitor started
 2026.12.05 01:00:34 WARN  Using H2 2.5.250 which is newer than the version Flyway has been verified with. The latest verified version of H2 is 2.3.232.
 2026.12.05 01:00:36 INFO  skipping build import with status 'Failed'
+déc. 06, 2026 8:31:39 AM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace
+2026.12.06 08:52:46 INFO  Shutting down server
+2026.12.06 08:52:46 INFO  Memory monitor stopped
+2026.12.06 08:52:46 INFO  shutting down Metals

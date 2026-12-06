@@ -24,7 +24,8 @@ type Digest = {
   references: {value: string; count: number; pages: {page: number; count: number}[]}[];
   headings: {page: number; text: string}[];
   extracts: {page: number; text: string}[];
-  pages?: {page: number; text: string}[];
+  pages?: {page: number; text: string; recognitionUnavailable?: boolean}[];
+  warnings?: {page: number; parts: string[]}[];
   corrections?: {page: number; source: string; text: string}[];
   summary?: {sentences: {page: number; text: string}[]; limited: boolean};
   recentDates?: {date: string; text: string; page: number; title: string}[];
@@ -60,6 +61,8 @@ export default function App(): React.JSX.Element {
   const [currentPath, setCurrentPath] = useState('');
   const [digest, setDigest] = useState<Digest | null>(null);
   const [ocrEdit, setOcrEdit] = useState<OcrEdit | null>(null);
+  const [indexProgress, setIndexProgress] = useState<{path: string; page: number; total: number} | null>(null);
+  const [showIndexWarnings, setShowIndexWarnings] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -83,7 +86,8 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     refresh();
     const sub = DeviceEventEmitter.addListener('boxtodo_changed', refresh);
-    return () => sub.remove();
+    const progressSub = DeviceEventEmitter.addListener('producteev_index_progress', setIndexProgress);
+    return () => { sub.remove(); progressSub.remove(); };
   }, [refresh]);
 
   const close = () => PluginManager.closePluginView();
@@ -193,6 +197,23 @@ export default function App(): React.JSX.Element {
               {digest ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
               {' '}OCR may miss text. Open ProducteeV from the note to return here.
             </Text>
+            {indexProgress?.path === currentPath ? (
+              <Text style={styles.hint}>Indexing: {indexProgress.page} / {indexProgress.total} pages.</Text>
+            ) : null}
+            {digest?.warnings?.length ? (
+              <View>
+                <Text style={styles.hint}>
+                  Incomplete index: Supernote could not read some content on {digest.warnings.length} page(s). Results may be missing.
+                </Text>
+                <Btn label={showIndexWarnings ? 'Hide incomplete pages' : 'Show incomplete pages'}
+                  onPress={() => setShowIndexWarnings(!showIndexWarnings)} />
+                {showIndexWarnings && digest.warnings.map(warning => (
+                  <Text key={warning.page} style={styles.hint}>
+                    Page {warning.page + 1}: {warning.parts.join(', ')}.
+                  </Text>
+                ))}
+              </View>
+            ) : null}
             {currentPath ? (
               <Btn label="Refresh index" onPress={() => DeviceEventEmitter.emit('producteev_refresh_digest', currentPath)} />
             ) : null}
@@ -266,7 +287,7 @@ export default function App(): React.JSX.Element {
             ) : null}
             {view === 'ocr' && digest ? (
               <View>
-                <Text style={styles.hint}>Corrections affect ProducteeV only, not the original note. OCR text is stored on the device.</Text>
+                <Text style={styles.hint}>Corrections affect ProducteeV references and overview only, not dates, the original note or Supernote OCR. OCR text is stored on the device.</Text>
                 {!digest.pages ? <Text style={styles.hint}>Refresh the index to review OCR.</Text> : null}
                 {digest.corrections?.filter(correction => !digest.pages?.some(page => page.page === correction.page)).map(correction => (
                   <Text key={`missing-${correction.page}`} style={styles.hint}>
@@ -280,6 +301,7 @@ export default function App(): React.JSX.Element {
                   return (
                     <View key={`ocr-${page.page}`} style={styles.row}>
                       <Text style={styles.rowTitle}>Page {page.page + 1}</Text>
+                      {page.recognitionUnavailable ? <Text style={styles.hint}>Handwriting recognition failed on this page; you can add its text manually.</Text> : null}
                       {conflict ? <Text style={styles.hint}>OCR changed; the saved correction is retained but not applied. Review before saving.</Text> : null}
                       {editing && ocrEdit ? (
                         <>

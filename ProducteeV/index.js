@@ -21,6 +21,7 @@ import {
 import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
+import {GESTURE_TIMING_ENABLED} from './src/features';
 import {createIdleScheduler, scanCurrentNote} from './src/digests';
 import {saveDigest} from './src/digestStore';
 import {
@@ -168,6 +169,7 @@ async function updateNoteDigests(path, force = false) {
     if (!(await ensurePerms())) throw new Error('File permission is required');
     const digest = await scanCurrentNote(
       path, PluginFileAPI, PluginCommAPI, PluginNoteAPI, BoxTodoNative, () => noteActivityVersion,
+      (page, total) => DeviceEventEmitter.emit('producteev_index_progress', {path, page, total}),
     );
     await saveDigest(path, digest);
     digestUpdatedAt.set(path, Date.now());
@@ -177,6 +179,7 @@ async function updateNoteDigests(path, force = false) {
     toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
   } finally {
     digestBusy = false;
+    DeviceEventEmitter.emit('producteev_index_progress', null);
     if (digestRescanPending) {
       digestRescanPending = false;
       scheduleNoteDigest();
@@ -404,19 +407,21 @@ async function handlePenUp(els, timingTicket) {
       }
     }
     if (!hit.box) return;
-    let holdMs = penTiming.duration(timingTicket, Date.now());
-    if (holdMs === null) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      holdMs = penTiming.duration(timingTicket, Date.now());
-    }
-    if (holdMs === null) {
-      blog('[box] pen timing unavailable; task not created');
-      toast('ProducteeV could not check pen timing; task not created.');
-      return;
-    }
-    if (holdMs >= SNAP_HOLD_MS) {
-      blog(`[box] held ${holdMs} ms; left for Snap`);
-      return;
+    if (GESTURE_TIMING_ENABLED) {
+      let holdMs = penTiming.duration(timingTicket, Date.now());
+      if (holdMs === null) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        holdMs = penTiming.duration(timingTicket, Date.now());
+      }
+      if (holdMs === null) {
+        blog('[box] pen timing unavailable; task not created');
+        toast('ProducteeV could not check pen timing; task not created.');
+        return;
+      }
+      if (holdMs >= SNAP_HOLD_MS) {
+        blog(`[box] held ${holdMs} ms; left for Snap`);
+        return;
+      }
     }
     blog(`[box] candidate p${page0} ${JSON.stringify(hit.bbox)}`);
     await createFromBox(path, page0, hit.bbox);
@@ -429,11 +434,13 @@ async function handlePenUp(els, timingTicket) {
   }
 }
 
-PluginManager.registerMotionListener(1, {
-  onMsg(event) {
-    penTiming.record(event, Date.now());
-  },
-});
+if (GESTURE_TIMING_ENABLED) {
+  PluginManager.registerMotionListener(1, {
+    onMsg(event) {
+      penTiming.record(event, Date.now());
+    },
+  });
+}
 
 PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {

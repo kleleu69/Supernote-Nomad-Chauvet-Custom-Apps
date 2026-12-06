@@ -151,6 +151,64 @@ test('elements are recycled even when recognition fails', async () => {
   expect(commApi.recycleElement).toHaveBeenCalledWith('stroke');
 });
 
+test('continues indexing later pages when Supernote cannot recognize a drawing', async () => {
+  const drawing = {type: 0, uuid: 'drawing'};
+  const writing = {type: 0, uuid: 'writing'};
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(2),
+    getElements: async page => ok(page === 0 ? [drawing] : [writing]),
+    getTitles: async () => ok([]),
+    getPageSize: async () => ok({width: 100, height: 100}),
+  };
+  const commApi = {
+    recognizeElements: async ([element]) => element === drawing
+      ? {success: false, error: {code: 117, message: 'Recognition failed'}}
+      : ok('Meeting 123'),
+    recycleElement: jest.fn(),
+  };
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.pages).toEqual([
+    {page: 0, text: '', recognitionUnavailable: true},
+    {page: 1, text: 'Meeting 123'},
+  ]);
+  expect(digest.references).toMatchObject([{value: '123', count: 1}]);
+  expect(digest.summary.sentences).toContainEqual({page: 1, text: 'Meeting 123'});
+  expect(digest.warnings).toEqual([{page: 0, parts: ['handwriting']}]);
+  expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
+});
+
+test('marks a null recognition result incomplete and continues to later pages', async () => {
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(2),
+    getElements: async page => ok([{type: 0, uuid: String(page)}]),
+    getTitles: async () => ok([]),
+    getPageSize: async () => ok({width: 100, height: 100}),
+  };
+  const commApi = {
+    recognizeElements: async ([element]) => ok(element.uuid === '0' ? null : 'Reference 123'),
+    recycleElement: jest.fn(),
+  };
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.pages[0]).toEqual({page: 0, text: '', recognitionUnavailable: true});
+  expect(digest.warnings).toEqual([{page: 0, parts: ['handwriting']}]);
+  expect(digest.references).toMatchObject([{value: '123'}]);
+  expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
+});
+
+test('reports unreadable titles and continues to index dates', async () => {
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1),
+    getElements: async () => ok([{type: 500, textBox: {
+      textContentFull: '05/12/2026', textRect: {left: 20, top: 20, right: 200, bottom: 40},
+    }}]),
+    getTitles: async () => ok([{style: 1, controlTrailNums: [2]}]),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const digest = await scanNote('/test.note', fileApi, {recycleElement: jest.fn()});
+  expect(digest.recentDates).toMatchObject([{date: '2026-12-05', page: 0}]);
+  expect(digest.warnings).toEqual([{page: 0, parts: ['titles']}]);
+});
+
 function currentNoteFixture() {
   const fileApi = {
     getNoteTotalPageNum: jest.fn(async () => ok(1)),
