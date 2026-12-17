@@ -16,22 +16,23 @@
     <rect x="187" y="547" width="1030" height="655" rx="26" stroke-width="7"/>
     <path d="M232 687h939M232 835h939M232 983h939" stroke-width="3"/>
     <rect x="1039" y="594" width="64" height="64" rx="4" stroke-width="7"/>
-    <rect x="1039" y="738" width="64" height="64" rx="4" stroke-width="7"/>
-    <path d="M1050 766l16 16 31 -38" stroke-width="8"/>
+    <path d="M1063 738l-14 64M1092 738l-14 64M1039 759h64M1039 782h64" stroke-width="6"/>
     <rect x="1039" y="883" width="64" height="64" rx="4" stroke-width="7"/>
-    <path d="M287 1062q-43 60 14 90M304 1152l-4 -21M304 1152l-22 -4" stroke-width="5"/>
-    <path d="M1103 1080q44 22 17 69M1120 1149l-3 -21M1120 1149l20 -8" stroke-width="5"/>
+    <path d="M1039 902h64M1055 875v16M1087 875v16" stroke-width="5"/>
+    <path d="M1039 1031h43l21 21v58h-64zM1082 1031v21h21M1052 1071h38M1052 1088h29" stroke-width="6"/>
   </g>
   <g fill="#000" font-family="Arial, sans-serif">
-    <text x="268" y="641" font-size="46">Write the next great idea</text>
-    <text x="268" y="785" font-size="46">Turn a note into a task</text>
-    <text x="268" y="930" font-size="46">Come back to this page</text>
-    <text x="702" y="1111" text-anchor="middle" font-size="30" font-style="italic">Tiny boxes. Big plans.</text>
-    <text x="702" y="1290" text-anchor="middle" font-size="44" font-weight="bold">WRITE  ·  CHECK  ·  DO</text>
-    <text x="702" y="1360" text-anchor="middle" font-size="31">Handwriting meets your Supernote To-Do list</text>
+    <text x="268" y="641" font-size="46">Turn handwriting into tasks</text>
+    <text x="268" y="785" font-size="46">Collect references with #</text>
+    <text x="268" y="930" font-size="46">Keep the latest boxed dates</text>
+    <text x="1071" y="936" text-anchor="middle" font-size="29" font-weight="bold">20</text>
+    <text x="268" y="1074" font-size="46">One note. One native Digest.</text>
+    <text x="702" y="1165" text-anchor="middle" font-size="29" font-style="italic">Tiny plugin. Bigger picture.</text>
+    <text x="702" y="1290" text-anchor="middle" font-size="44" font-weight="bold">WRITE  ·  LINK  ·  DIGEST</text>
+    <text x="702" y="1360" text-anchor="middle" font-size="31">Tasks, references, boxed dates and an offline overview</text>
     <text x="702" y="1533" text-anchor="middle" font-size="37" font-weight="bold">HOW IT WORKS</text>
-    <text x="702" y="1605" text-anchor="middle" font-size="33">Write a task, then draw a small square on its right.</text>
-    <text x="702" y="1660" text-anchor="middle" font-size="33">Tick the square when you are done.</text>
-    <text x="702" y="1750" text-anchor="middle" font-size="25" letter-spacing="4">MADE FOR SUPERNOTE</text>
+    <text x="702" y="1605" text-anchor="middle" font-size="33">Open a note. Tap ProducteeV. Let the index work.</text>
+    <text x="702" y="1660" text-anchor="middle" font-size="33">Your overview follows you into the Digest app.</text>
+    <text x="702" y="1750" text-anchor="middle" font-size="25" letter-spacing="3">PRODUCTEEV 1.4.1  ·  MADE FOR SUPERNOTE NOMAD</text>
   </g>
 </svg>

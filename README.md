@@ -43,6 +43,8 @@ it has been verified on the device; checkbox handling otherwise remains as
 before. Snap and ProducteeV may still act on the same stroke.
 Build the plugin with `ProducteeV/buildPlugin.ps1` and its companion with
 `ProducteeV/companion/build.ps1`. Run tests with `npm test` from `ProducteeV/`.
+The [InkHub submission listing](ProducteeV/INKHUB.md) includes release details,
+artwork links, privacy information and upload instructions.
 
 The original plugin identity, task state and companion link protocol are retained
 for compatibility with BoxTodo installations. To-Do provider changes trigger
@@ -50,47 +52,113 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV builds read-only indexes for the current note when it is opened in
+ProducteeV **1.4.1** runs only while the Notes editor is in the foreground.
+Tasks, totals, references, dates and the overview belong to the active note;
+tasks from other notes are retained but are not displayed or synchronized here.
+It builds indexes for the current note when it is opened in
 the panel or after 15 seconds without pen activity, at most once per five
 minutes after a successful automatic index. An interrupted or failed index is
 not subject to that five-minute delay.
 It saves the active note before reading and discards a scan if pen activity,
 the active note, or the on-disk revision changes during indexing.
-The References tab lists recognized digit sequences of up to 20 digits, counts,
-and links to their pages. Note overview selects up to five passages as an
-offline extractive summary, with page links; it is not AI-written or grouped by
-title. It also lists first-style titles and page excerpts. OCR can miss or
-misread content. Review OCR lets you correct the recognized text per page for
-ProducteeV's references and summary without changing the note or retraining
-Supernote's OCR. Corrections are retained but not applied when that page's OCR
-changes; review them again before saving. Recognized page text, corrections,
-and indexes are stored on the device, separately from task state, in
-`MyStyle/producteev-digests.json`. Refresh older indexes to enable these views.
-Review OCR does not change Recent dates, retrain Supernote's OCR, or affect
-other apps. If Supernote cannot recognize a page, header, or title, indexing
+Unchanged, successfully indexed notes reuse their persisted index without any
+page reads or OCR. Within a scan, identical handwriting selections are recognized
+only once; date OCR is limited to isolated box contents rather than recognizing
+every header again. Changes to a note trigger a new scan; **Refresh index**
+always bypasses the cache (also use it after changing recognition language).
+Progress updates after every page, and pen activity cancels further recognition.
+
+The right-hand sidebar keeps Tasks, References, Note overview and Recent dates
+available from every feature. Task actions and source-page links sit on the
+right as borderless inline icons, with thin black dividers and no animations or ripples.
+The main menu explains each feature without displaying a version number.
+Source links use Supernote Notes' native folded-page icon. The task-opening
+control uses the installed To-Do application's icon; the plain check mark still
+completes a task. Icons are loaded from installed app resources at runtime,
+not bundled copies of Supernote artwork.
+The panel restores the last selected feature, including Main menu, after reopening
+or restarting the plugin. This preference is saved separately from tasks and indexes.
+The ProducteeV icon is enclosed in a thin square border and fixed to the
+bottom-right of the display. Its square button matches the Notes toolbar button
+height (103 pixels on the Nomad); tap it to unfold or fold the panel. It cannot be dragged,
+and its enabled state survives restarts.
+**Floating icon** in the sidebar toggles it. There is no Close button; when the
+shortcut is hidden, open the panel from the Notes toolbar and use its small
+minus icon to fold it. That fallback disappears when the floating shortcut is on.
+If needed, grant display-over-other-apps
+permission to the actual plugin host, then return to the note and enable it.
+No background service or polling is used. Foreground-task notifications from the
+privileged Nomad plugin host hide the launcher and cancel note work when leaving
+the Notes editor or turning the screen off. Returning to the editor restores it
+if enabled. Cached SDK file paths cannot activate the plugin over another app.
+Unsupported foreground monitoring fails closed, with an explicit error.
+References accept text followed by a trailing `#`, such as `AA7892-5 #`.
+Numbered markers still work: `Project specification #007` indexes the label
+under `#007`, preserving leading zeros, occurrence counts and source-page links.
+Ordinary numbers and standalone markers with no text to their left are ignored.
+During indexing, four-stroke handwritten hash marks become clean native hash
+geometry in the same position. Their reference labels remain searchable after
+the ink has become geometry.
+Separated, end-of-line task outlines become consistent 48-by-48-page-pixel
+squares. A handwritten check becomes a clean check inside the same-sized square.
+Only the outline and check are replaced; the handwritten label is preserved.
+Tracked box coordinates are updated, and a checked tracked task is completed
+even when its checkmark extends above the box. Existing untracked boxes are
+tidied without retroactively creating To-Do items. Native title/link strokes
+and square-looking letters within words are not converted.
+
+Note overview uses a small offline extractive AI/NLP summarizer: bilingual
+English/French word-frequency ranking selects existing passages rather than
+inventing text. In the plugin panel, the summary contains at most 30 lines,
+each 11 physical pixels high, with source-page links. Short notes are not padded with fabricated text.
+It uses the Nomad's native handwriting recognizer; configure English or French
+on the Supernote. The public plugin SDK exposes no per-call language selector,
+so simultaneous forced English-and-French OCR is not supported. No note content
+is sent to an external AI service.
+Review OCR has been removed. Existing saved corrections are retained for
+compatibility. Recognized text and indexes remain local, separate from tasks,
+in `MyStyle/producteev-digests.json`. Refresh older indexes to use the new rules.
+If Supernote cannot recognize a page, boxed date, or title, indexing
 continues and the panel shows an incomplete count; select **Show incomplete
 pages** for details.
-Review OCR can be used to enter missing page text for references and overview.
-Recent dates lists up to seven dated headers from the top 20% of pages, with
-page links and the nearest preceding title. If OCR reads slashes as digits,
-possible dates are shown separately: check the page before confirming one.
-Confirmations can be undone and are not applied if the source OCR changes.
-Use the note's plugin toolbar to return to the indexes.
+Recent dates indexes dates enclosed in closed single-stroke rectangles or
+snapped rectangular polygons. The border is excluded from OCR. When the box
+contains only a valid date, its handwritten border is replaced with a thin,
+black, native rectangle; the date handwriting is not changed. Other boxes and
+ambiguous OCR numbers are left untouched. Indexing now makes these targeted
+shape edits to the current note, saving them before reading the next page.
+Each date is paired with the latest preceding Supernote title (any title style),
+including titles on earlier pages; a title below a date does not label that date.
+Up to 15 newest dates fit on one screen with single-line, ellipsized headlines
+and source-page icons. Unboxed dates and separate OCR suggestion rows are no
+longer displayed. Existing correction data is preserved for compatibility.
+Dates must include a year; UK/French numeric dates and English/French month
+names are supported. Refresh older indexes to apply the boxed-date rules.
+Use the floating icon or the note's plugin toolbar to return to the indexes.
 
-These are plugin views, not entries in the Supernote Digest app, and they do not
-add links to the original handwriting. A temporary test on the Nomad created
-one disposable entry through the Digest app's undocumented provider, but its
-source link reported that the target did not exist. The test entry was removed
-through Digest. On the tested firmware, a separate update-by-ID test changed
-one disposable entry while leaving a control and all six existing entries
-unchanged. Working source links and atomic protection against concurrent user
-edits remain unverified.
-ProducteeV does not write or delete Digest app entries. On a disposable
-Nomad note, indexing typed text, opening an indexed page, and inserting a page
-with a working backlink were verified. On a disposable Nomad note, handwritten
-references were recognized and a handwritten task was created and completed by
-ticking its box. Title recognition and safe automatic updates to open notes
-remain unverified.
+Each successfully indexed note with a nonempty overview also gets one
+ProducteeV-managed entry in Supernote's native **Digest** app. Subsequent
+indexing updates that entry using the note's stable file identity instead of
+creating another entry. Ownership is stored separately from the plugin index,
+so resetting the index does not delete or duplicate native digests. Existing
+manual Digest entries are not edited or deleted. A generated entry found to
+have changed outside ProducteeV is reported as a conflict rather than silently
+overwritten. Native synchronization failures leave the plugin index available
+and are reported explicitly.
+
+Open the generated overview in Digest to read it using Supernote's native text
+layout. Native note-source navigation requires a visible Digest anchor in the
+note; ProducteeV does not insert extra text over handwriting to create one.
+The native source label is attribution only, not a clickable backlink.
+Use the page icons in the ProducteeV panel to return to individual source pages.
+The native integration uses the installed Digest provider and was tested with
+Digest 1.00.154 on the Nomad.
+
+The handwritten Nomad test bench verified eight normalized hash marks,
+equal-sized empty and checked task squares, completion of a tracked task,
+reference labels, and boxed dates linked to the preceding page's headline.
+The generated native Digest displayed the complete saved overview, while all
+six pre-existing manual entries retained their audit fingerprints.
 
 ## Other app development branches
 

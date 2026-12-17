@@ -19,6 +19,7 @@ local.properties
 # IDE
 .idea/
 *.iml
+.metals/
 .DS_Store
 
 # Secrets / credentials

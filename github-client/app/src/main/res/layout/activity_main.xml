@@ -1,23 +1,184 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/white">
+    android:background="@color/white"
+    android:orientation="vertical">
 
-    <WebView
-        android:id="@+id/webView"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="12dp">
 
-    <!-- Thin progress bar at top — minimal visual noise on e-ink -->
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
+        <ImageView
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:contentDescription="@string/github_mark"
+            android:src="@drawable/github_mark" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/workspace_title"
+                android:textColor="@color/black"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/workspace_subtitle"
+                android:textColor="@color/black"
+                android:textSize="12sp" />
+        </LinearLayout>
+        <Button
+            android:id="@+id/reloadButton"
+            style="@style/ToolbarButton"
+            android:contentDescription="@string/reload_description"
+            android:text="@string/reload" />
+    </LinearLayout>
+
+    <View style="@style/HorizontalDivider" />
+
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="4dp"
-        android:layout_gravity="top"
-        android:max="100"
-        android:progressTint="@color/github_dark"
-        android:visibility="gone" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
 
-</FrameLayout>
+        <LinearLayout
+            android:layout_width="132dp"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:fillViewport="false">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:text="@string/section_workspace" />
+                    <Button
+                        android:id="@+id/chatButton"
+                        style="@style/RailButton"
+                        android:text="@string/chat" />
+                    <Button
+                        android:id="@+id/githubButton"
+                        style="@style/RailButton"
+                        android:text="@string/github_home" />
+                    <Button
+                        android:id="@+id/feedbackButton"
+                        style="@style/RailButton"
+                        android:text="@string/feedback" />
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:layout_marginTop="18dp"
+                        android:text="@string/section_account" />
+                    <Button
+                        android:id="@+id/signInButton"
+                        style="@style/RailButton"
+                        android:text="@string/sign_in" />
+                    <Button
+                        android:id="@+id/planButton"
+                        style="@style/RailButton"
+                        android:text="@string/plan" />
+
+                    <TextView
+                        style="@style/SectionLabel"
+                        android:layout_marginTop="18dp"
+                        android:text="@string/section_browse" />
+                    <Button
+                        android:id="@+id/backButton"
+                        style="@style/RailButton"
+                        android:text="@string/browser_back" />
+                    <Button
+                        android:id="@+id/forwardButton"
+                        style="@style/RailButton"
+                        android:text="@string/browser_forward" />
+                </LinearLayout>
+            </ScrollView>
+
+            <TextView
+                style="@style/SectionLabel"
+                android:text="@string/text_size" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/smallerTextButton"
+                    style="@style/ToolbarButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/smaller_text"
+                    android:text="@string/text_smaller" />
+                <Button
+                    android:id="@+id/largerTextButton"
+                    style="@style/ToolbarButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/larger_text"
+                    android:text="@string/text_larger" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:background="@color/black" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/pageStatus"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="@string/loading"
+                android:textColor="@color/black"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+            <View style="@style/HorizontalDivider" />
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+                <WebView
+                    android:id="@+id/webView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+                <ProgressBar
+                    android:id="@+id/progressBar"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="2dp"
+                    android:layout_gravity="top"
+                    android:max="100"
+                    android:progressTint="@color/black"
+                    android:visibility="gone" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

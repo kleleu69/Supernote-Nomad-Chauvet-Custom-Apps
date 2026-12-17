@@ -1,6 +1,7 @@
 import {
   applyProviderRows,
   bboxFromRecognize,
+  checkMarkInBox,
   emrToPixel,
   findTickedTask,
   isBoxSized,
@@ -105,6 +106,13 @@ describe('text band', () => {
 
 describe('ticks', () => {
   const box = {x1: 900, y1: 400, x2: 960, y2: 460};
+
+  test('an overshooting check matches by its interior valley rather than its outside midpoint', () => {
+    const points = trace([[905, 410], [925, 445], [985, 340]]);
+    expect(isTickInBox({x1: 905, y1: 340, x2: 985, y2: 445}, box)).toBe(false);
+    expect(checkMarkInBox(points, box)).toBe(true);
+    expect(checkMarkInBox(trace([[905, 410], [925, 485], [985, 360]]), box)).toBe(false);
+  });
 
   test('a check mark inside the box ticks it', () => {
     expect(isTickInBox({x1: 905, y1: 410, x2: 965, y2: 455}, box)).toBe(true);

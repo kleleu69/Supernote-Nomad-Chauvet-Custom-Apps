@@ -1,13 +1,60 @@
-import {createIdleScheduler, referenceIndex, scanCurrentNote, scanNote, summarizePages} from '../src/digests';
+import {createIdleScheduler, referenceIndex, scanCurrentNote, scanNote, summarizePages, summaryLines} from '../src/digests';
+import {hashGeometry, taskSquareGeometry} from '../src/symbols';
 
 const ok = result => ({success: true, result});
+
+test('references remain indexed after their handwritten hash has become native geometry', async () => {
+  const elements = [
+    {type: 500, layerNum: 0, textBox: {textContentFull: 'AA7892-5',
+      textRect: {left: 100, top: 400, right: 550, bottom: 480}}},
+    ...hashGeometry({x1: 600, y1: 400, x2: 680, y2: 480})
+      .map((geometry, i) => ({type: 700, numInPage: i + 1, layerNum: 0, geometry})),
+  ];
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok(elements),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1404, height: 1872}),
+  };
+  const digest = await scanNote('/test.note', fileApi, {recycleElement: jest.fn()});
+  expect(digest.pages[0].text).toBe('AA7892-5');
+  expect(digest.references).toEqual([{value: 'AA7892-5', count: 1,
+    pages: [{page: 0, text: 'AA7892-5', count: 1, markerOnly: true}]}]);
+  expect(digest.referenceLines).toEqual([{page: 0, text: 'AA7892-5 #'}]);
+});
+
+test('already rendered ticked squares still reconcile task completion on a fresh scan', async () => {
+  const target = taskSquareGeometry({x1: 600, y1: 400, x2: 648, y2: 448}, {width: 1404, height: 1872});
+  const elements = [
+    {type: 500, layerNum: 0, textBox: {textContentFull: 'Task',
+      textRect: {left: 100, top: 390, right: 500, bottom: 450}}},
+    {type: 700, numInPage: 1, layerNum: 0, geometry: target.outline},
+    {type: 700, numInPage: 2, layerNum: 0, geometry: target.tick},
+  ];
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok(elements),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1404, height: 1872}),
+  };
+  const callback = jest.fn();
+  await scanCurrentNote('/test.note', fileApi, {getCurrentFilePath: async () => ok('/test.note')},
+    {saveCurrentNote: async () => ok(true)}, {noteRevision: async () => 'revision'}, () => 1,
+    undefined, undefined, false, callback);
+  expect(callback).toHaveBeenCalledWith(0, [expect.objectContaining({box: target.box, checked: true, changes: []})]);
+});
+
+test('indexes a trailing standalone hash without treating orphan hashes as references', () => {
+  expect(referenceIndex([{page: 9, text: 'AA7892-5 #\n10122008 #\n# ## ###\nSpecification #007'}]))
+    .toEqual([
+      {value: 'AA7892-5', count: 1, pages: [{page: 9, text: 'AA7892-5', count: 1, markerOnly: true}]},
+      {value: '10122008', count: 1, pages: [{page: 9, text: '10122008', count: 1, markerOnly: true}]},
+      {value: '007', count: 1, pages: [{page: 9, text: 'Specification', count: 1}]},
+    ]);
+});
 
 test('offline summary selects relevant passages without inventing text and keeps page provenance', () => {
   const summary = summarizePages([
     {page: 0, text: 'Opening remark. Battery power saves energy. Battery power lasts longer.'},
     {page: 2, text: 'Battery power reduces charging. An unrelated detail. Another detail. Final note.'},
   ]);
-  expect(summary.sentences.length).toBe(5);
+  expect(summary.sentences.length).toBe(7);
   expect(summary.sentences).toContainEqual({page: 0, text: 'Battery power saves energy.'});
   expect(summary.sentences).toContainEqual({page: 2, text: 'Battery power reduces charging.'});
   expect(summary.sentences.map(item => item.page)).toEqual([...summary.sentences.map(item => item.page)].sort());
@@ -29,6 +76,24 @@ test('offline summary does not choose standalone numeric references as passages'
   expect(summary.sentences).toEqual([{page: 0, text: 'Reference 24680'}]);
 });
 
+test('English and French summaries fit thirty real lines and preserve page links when wrapped', () => {
+  const pages = Array.from({length: 40}, (_, page) => ({
+    page, text: `Projet batterie ${page}: énergie durable et suivi des décisions. Battery planning improves delivery ${page}.`,
+  }));
+  const summary = summarizePages(pages);
+  expect(summary.lines.length).toBeLessThanOrEqual(30);
+  expect(summary.lines.length).toBeGreaterThan(0);
+  for (const line of summary.lines) {
+    expect(line.text.length).toBeLessThanOrEqual(64);
+    expect(pages[line.page].text).toContain(line.text);
+  }
+  const wrapped = summaryLines([{page: 3, text: 'abcdefghijklmno un projet'}], 5);
+  expect(wrapped).toEqual([
+    {page: 3, text: 'abcde'}, {page: 3, text: 'fghij'}, {page: 3, text: 'klmno'},
+    {page: 3, text: 'un'}, {page: 3, text: 'proje'}, {page: 3, text: 't'},
+  ]);
+});
+
 test('pen activity postpones indexing until the entire idle period has passed', () => {
   jest.useFakeTimers();
   try {
@@ -43,18 +108,25 @@ test('pen activity postpones indexing until the entire idle period has passed', 
     expect(scan).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(60000);
     expect(scan).toHaveBeenCalledTimes(1);
+    schedule();
+    schedule.cancel();
+    jest.advanceTimersByTime(15000);
+    expect(scan).toHaveBeenCalledTimes(1);
+    schedule();
+    jest.advanceTimersByTime(15000);
+    expect(scan).toHaveBeenCalledTimes(2);
   } finally {
     jest.useRealTimers();
   }
 });
 
-test('references retain leading zeros, counts, pages and the 20 digit limit', () => {
+test('references require #digits and retain only their left text, zeros, counts and pages', () => {
   expect(referenceIndex([
-    {page: 0, text: '001 001 12345678901234567890 123456789012345678901'},
-    {page: 3, text: '001'},
+    {page: 0, text: 'Alpha #001\nAlpha #001\nLarge #12345678901234567890\nIgnore #123456789012345678901\nNo marker 007'},
+    {page: 3, text: 'Autre référence #001 right text\n#123'},
   ])).toEqual([
-    {value: '001', count: 3, pages: [{page: 0, count: 2}, {page: 3, count: 1}]},
-    {value: '12345678901234567890', count: 1, pages: [{page: 0, count: 1}]},
+    {value: '001', count: 3, pages: [{page: 0, text: 'Alpha', count: 2}, {page: 3, text: 'Autre référence', count: 1}]},
+    {value: '12345678901234567890', count: 1, pages: [{page: 0, text: 'Large', count: 1}]},
   ]);
 });
 
@@ -63,7 +135,7 @@ test('scan reads all pages and recognizes first-style titles from their strokes'
   const fileApi = {
     getNoteTotalPageNum: jest.fn(async () => ok(2)),
     getElements: jest.fn(async page => ok(page === 0 ? [stroke] : [
-      {type: 500, uuid: 'text', textBox: {textContentFull: 'Reference 007'}},
+      {type: 500, uuid: 'text', textBox: {textContentFull: 'Reference #007'}},
     ])),
     getTitles: jest.fn(async (path, pages) => ok(pages[0] === 0 ? [
       {style: 1, controlTrailNums: [3]}, {style: 2, controlTrailNums: [3]},
@@ -71,17 +143,18 @@ test('scan reads all pages and recognizes first-style titles from their strokes'
     getPageSize: jest.fn(async () => ok({width: 100, height: 100})),
   };
   const commApi = {
-    recognizeElements: jest.fn(async () => ok('Title 42')),
+    recognizeElements: jest.fn(async () => ok('Title #42')),
     recycleElement: jest.fn(),
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
-  expect(digest.headings).toEqual([{page: 0, text: 'Title 42'}]);
+  expect(digest.headings).toEqual([{page: 0, text: 'Title #42'}]);
   expect(digest.references.map(r => r.value)).toEqual(['42', '007']);
   expect(digest.extracts.map(p => p.page)).toEqual([0, 1]);
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
+  expect(commApi.recognizeElements).toHaveBeenCalledTimes(1);
 });
 
-test('scan indexes dated headers with preceding titles and retains their page', async () => {
+test('unboxed dates are not included in the boxed-date index', async () => {
   const box = (text, top) => ({type: 500, textBox: {
     textContentFull: text, textRect: {left: 20, top, right: 400, bottom: top + 20},
   }});
@@ -94,9 +167,7 @@ test('scan indexes dated headers with preceding titles and retains their page', 
   };
   const commApi = {recognizeElements: async () => ok('Project'), recycleElement: jest.fn()};
   const digest = await scanNote('/test.note', fileApi, commApi);
-  expect(digest.recentDates).toEqual([{
-    date: '2026-12-05', text: 'Réunion 05/12/2026 équipe', page: 1, title: 'Project',
-  }]);
+  expect(digest.recentDates).toEqual([]);
 });
 
 test('matches title strokes by their bounds when the device omits stroke references', async () => {
@@ -111,7 +182,9 @@ test('matches title strokes by their bounds when the device omits stroke referen
     getElements: async page => ok(page === 0 ? [
       stroke('first', 10, 100, 100, 150), stroke('second', 10, 200, 100, 250),
       stroke('outside', 200, 200, 220, 250),
-    ] : [{type: 500, textBox: {
+    ] : [{type: 700, geometry: {type: 'GEO_polygon', points: [
+      {x: 10, y: 10}, {x: 210, y: 10}, {x: 210, y: 50}, {x: 10, y: 50},
+    ]}}, {type: 500, textBox: {
       textContentFull: '09/12/2026', textRect: {left: 20, top: 20, right: 200, bottom: 40},
     }}]),
     getTitles: async (path, pages) => ok(pages[0] === 0 ? [
@@ -127,7 +200,7 @@ test('matches title strokes by their bounds when the device omits stroke referen
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.headings).toEqual([{page: 0, text: 'first'}]);
   expect(digest.recentDates).toEqual([{
-    date: '2026-12-09', text: '09/12/2026', page: 1, title: 'second',
+    date: '2026-12-09', text: '', page: 1, title: 'second',
   }]);
 });
 
@@ -163,16 +236,16 @@ test('continues indexing later pages when Supernote cannot recognize a drawing',
   const commApi = {
     recognizeElements: async ([element]) => element === drawing
       ? {success: false, error: {code: 117, message: 'Recognition failed'}}
-      : ok('Meeting 123'),
+      : ok('Meeting #123'),
     recycleElement: jest.fn(),
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.pages).toEqual([
     {page: 0, text: '', recognitionUnavailable: true},
-    {page: 1, text: 'Meeting 123'},
+    {page: 1, text: 'Meeting #123'},
   ]);
   expect(digest.references).toMatchObject([{value: '123', count: 1}]);
-  expect(digest.summary.sentences).toContainEqual({page: 1, text: 'Meeting 123'});
+  expect(digest.summary.sentences).toContainEqual({page: 1, text: 'Meeting #123'});
   expect(digest.warnings).toEqual([{page: 0, parts: ['handwriting']}]);
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
 });
@@ -185,7 +258,7 @@ test('marks a null recognition result incomplete and continues to later pages', 
     getPageSize: async () => ok({width: 100, height: 100}),
   };
   const commApi = {
-    recognizeElements: async ([element]) => ok(element.uuid === '0' ? null : 'Reference 123'),
+    recognizeElements: async ([element]) => ok(element.uuid === '0' ? null : 'Reference #123'),
     recycleElement: jest.fn(),
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
@@ -205,7 +278,7 @@ test('reports unreadable titles and continues to index dates', async () => {
     getPageSize: async () => ok({width: 1000, height: 1000}),
   };
   const digest = await scanNote('/test.note', fileApi, {recycleElement: jest.fn()});
-  expect(digest.recentDates).toMatchObject([{date: '2026-12-05', page: 0}]);
+  expect(digest.recentDates).toEqual([]);
   expect(digest.warnings).toEqual([{page: 0, parts: ['titles']}]);
 });
 
@@ -213,7 +286,7 @@ function currentNoteFixture() {
   const fileApi = {
     getNoteTotalPageNum: jest.fn(async () => ok(1)),
     getElements: jest.fn(async () => ok([
-      {type: 500, textBox: {textContentFull: 'Reference 007'}},
+      {type: 500, textBox: {textContentFull: 'Reference #007'}},
     ])),
     getTitles: jest.fn(async () => ok([])),
     getPageSize: jest.fn(async () => ok({width: 100, height: 100})),
@@ -230,6 +303,107 @@ test('saves the active note before reading its index', async () => {
   expect(noteApi.saveCurrentNote.mock.invocationCallOrder[0])
     .toBeLessThan(fileApi.getElements.mock.invocationCallOrder[0]);
   expect(digest.references[0].value).toBe('007');
+});
+
+test('unchanged notes reuse their persisted index without page reads or OCR; forced refresh bypasses cache', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  const previous = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);
+  fileApi.getElements.mockClear();
+  const cached = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, previous);
+  expect(cached).toEqual(previous);
+  expect(fileApi.getElements).not.toHaveBeenCalled();
+  await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, previous, true);
+  expect(fileApi.getElements).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  {indexVersion: 1, revision: 'revision', warnings: []},
+  {indexVersion: 2, revision: 'revision', warnings: []},
+  {indexVersion: 3, revision: 'revision', warnings: []},
+  {indexVersion: 2, revision: 'old', warnings: []},
+  {indexVersion: 2, revision: 'revision', warnings: [{page: 0, parts: ['handwriting']}]},
+])('does not reuse outdated, changed or incomplete indexes: %p', async metadata => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null,
+    {...metadata, pages: [{page: 0, text: 'Old reference #12'}]});
+  expect(fileApi.getElements).toHaveBeenCalledTimes(1);
+});
+
+test('isolates dates inside a rectangle without adding neighboring body text to the index label', async () => {
+  const textBox = (text, left, right) => ({type: 500, textBox: {
+    textContentFull: text, textRect: {left, top: 510, right, bottom: 530},
+  }});
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1),
+    getElements: async () => ok([
+      textBox('Livraison', 20, 300), textBox('07 / 12 / 2026', 410, 590),
+      textBox('Do not index this right label', 650, 950),
+      {type: 700, geometry: {type: 'GEO_polygon', points: [
+        {x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540},
+      ]}},
+    ]),
+    getTitles: async () => ok([]),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const commApi = {recognizeElements: jest.fn(), recycleElement: jest.fn()};
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.recentDates).toEqual([{page: 0, date: '2026-12-07', text: '', title: ''}]);
+  expect(commApi.recognizeElements).not.toHaveBeenCalled();
+});
+
+test('boxed dates inherit the latest preceding headline across blank pages, not a title below them', async () => {
+  const shape = {type: 700, geometry: {type: 'GEO_polygon', points: [
+    {x: 400, y: 100}, {x: 700, y: 100}, {x: 700, y: 150}, {x: 400, y: 150},
+  ]}};
+  const textBox = text => ({type: 500, textBox: {
+    textContentFull: text, textRect: {left: 420, top: 110, right: 680, bottom: 140},
+  }});
+  const titleStroke = page => ({type: 0, uuid: `title-${page}`, numInPage: 3});
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(4),
+    getElements: async page => ok(page === 1 ? [] : [
+      titleStroke(page), ...(page >= 2 ? [shape, textBox(page === 2 ? '05/12/2026' : '06/12/2026')] : []),
+    ]),
+    getTitles: async (_path, [page]) => ok(page === 1 ? [] : [{style: 2, Y: 500, controlTrailNums: [3]}]),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const commApi = {recognizeElements: async ([stroke]) => ok(stroke.uuid), recycleElement: jest.fn()};
+  const digest = await scanNote('/test.note', fileApi, commApi);
+  expect(digest.recentDates).toEqual([
+    {page: 3, date: '2026-12-06', text: '', title: 'title-2'},
+    {page: 2, date: '2026-12-05', text: '', title: 'title-0'},
+  ]);
+});
+
+test('saving straightened rectangles advances the expected revision without cancelling its own index', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  const points = [{x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540}, {x: 400, y: 500}];
+  fileApi.getPageSize.mockResolvedValue(ok({width: 1000, height: 1000}));
+  fileApi.getElements.mockResolvedValue(ok([
+    {
+      type: 0, uuid: 'border', numInPage: 9, layerNum: 0, maxX: 1000, maxY: 1000,
+      recognizeResult: {up_left_point_x: 400, up_left_point_y: 500, down_right_point_x: 600, down_right_point_y: 540},
+      stroke: {points: {size: async () => points.length, getRange: async () => points.map(p => ({x: p.y, y: 1000 - p.x}))}},
+    },
+    {type: 500, textBox: {textContentFull: '07/12/2026', textRect: {left: 410, top: 510, right: 590, bottom: 530}}},
+  ]));
+  commApi.createElement = jest.fn(async () => ok({type: 700, uuid: 'rectangle'}));
+  commApi.modifyPageElements = jest.fn(async () => ok([9]));
+  commApi.recycleElement = jest.fn();
+  let revision = 'original';
+  native.noteRevision.mockImplementation(async () => revision);
+  noteApi.saveCurrentNote.mockResolvedValueOnce(ok(true)).mockImplementation(async () => {
+    revision = 'straightened';
+    return ok(true);
+  });
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);
+  expect(digest.revision).toBe('straightened');
+  expect(digest.recentDates).toMatchObject([{date: '2026-12-07', page: 0}]);
+  expect(noteApi.saveCurrentNote).toHaveBeenCalledTimes(2);
+  fileApi.getElements.mockClear();
+  await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, digest);
+  expect(fileApi.getElements).not.toHaveBeenCalled();
+  expect(commApi.modifyPageElements).toHaveBeenCalledTimes(1);
 });
 
 test('does not scan if saving the current note fails', async () => {

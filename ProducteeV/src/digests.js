@@ -1,5 +1,6 @@
-import {headerLines, possibleDateFromLine, recentDates} from './dates';
-import {bboxFromRecognize} from './geometry';
+import {bounds, dateFromLine, dateRectangles, possibleDateFromLine, recentDates, straightenDateRectangles} from './dates';
+import {bboxFromRecognize, replaceGeometries} from './geometry';
+import {pageSymbols} from './symbols';
 
 function result(response, operation) {
   if (!response || response.success !== true) {
@@ -10,40 +11,55 @@ function result(response, operation) {
 
 export function createIdleScheduler(callback, delay) {
   let timer;
-  return () => {
+  const schedule = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
       callback();
     }, delay);
   };
+  schedule.cancel = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  return schedule;
 }
 
 export function referenceIndex(pages) {
   const found = new Map();
   for (const {page, text} of pages) {
-    for (const match of String(text).matchAll(/\d+/g)) {
-      const value = match[0];
-      if (value.length > 20) continue;
-      if (!found.has(value)) found.set(value, new Map());
-      const occurrences = found.get(value);
-      occurrences.set(page, (occurrences.get(page) || 0) + 1);
+    for (const line of String(text).split(/\r?\n/)) {
+      let start = 0;
+      for (const match of line.matchAll(/#\s*(\d{1,20})(?![\d\w])|#(?=\s*$)/g)) {
+        const label = line.slice(start, match.index).trim();
+        start = match.index + match[0].length;
+        if (!label || label.includes('#') || !/[a-zÀ-ÿ0-9]/i.test(label)) continue;
+        const markerOnly = !match[1];
+        const value = match[1] || label;
+        if (!found.has(value)) found.set(value, new Map());
+        const occurrences = found.get(value);
+        const key = JSON.stringify([page, label, markerOnly]);
+        const existing = occurrences.get(key);
+        occurrences.set(key, {page, text: label, count: (existing?.count || 0) + 1,
+          ...(markerOnly ? {markerOnly: true} : {})});
+      }
     }
   }
   return Array.from(found, ([value, pagesForValue]) => ({
     value,
-    count: Array.from(pagesForValue.values()).reduce((a, b) => a + b, 0),
-    pages: Array.from(pagesForValue, ([page, count]) => ({page, count})),
+    count: Array.from(pagesForValue.values()).reduce((sum, item) => sum + item.count, 0),
+    pages: Array.from(pagesForValue.values()),
   }));
 }
 
 const COMMON_WORDS = new Set((
   'a an and are as at be by for from in is it of on or that the this to was with ' +
-  'au aux avec ce ces dans de des du en et la le les ou par pour que qui sur un une'
+  'au aux avec ce ces dans de des du en et la le les ou par pour que qui sur un une ' +
+  'est sont être il elle nous vous ils elles ne pas se son sa ses the have has will'
 ).split(' '));
 
 function words(text) {
-  return text.toLocaleLowerCase().split(/[\s.,!?;:()[\]{}"“”«»…、。！？/\\-]+/)
+  return text.toLocaleLowerCase().split(/[\s.,!?;:()[\]{}"'’“”«»…、。！？/\\-]+/)
     .filter(word => word.length > 1 && !/^\d+$/.test(word) && !COMMON_WORDS.has(word));
 }
 
@@ -80,9 +96,34 @@ export function summarizePages(pages) {
       Math.max(1, candidate.terms.length) + 1 / (index + 2),
   }));
   ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  const sentences = ranked.slice(0, 5).sort((a, b) => a.index - b.index)
+  let budget = 30;
+  const selected = [];
+  for (const candidate of ranked) {
+    const needed = summaryLines([candidate]).length;
+    if (needed > budget && selected.length) continue;
+    selected.push(candidate);
+    budget -= Math.min(needed, budget);
+    if (!budget) break;
+  }
+  const sentences = selected.sort((a, b) => a.index - b.index)
     .map(({page, text}) => ({page, text: text.length > 600 ? `${text.slice(0, 600).trimEnd()}…` : text}));
-  return {sentences, limited};
+  return {sentences, lines: summaryLines(sentences), limited};
+}
+
+export function summaryLines(sentences, width = 64) {
+  if (!Number.isInteger(width) || width < 1) throw new Error('Invalid summary line width');
+  const lines = [];
+  for (const sentence of sentences) {
+    let remaining = sentence.text.trim();
+    while (remaining && lines.length < 30) {
+      let end = remaining.length <= width ? remaining.length : remaining.lastIndexOf(' ', width);
+      if (end < 1) end = Math.min(width, remaining.length);
+      lines.push({page: sentence.page, text: remaining.slice(0, end)});
+      remaining = remaining.slice(end).trimStart();
+    }
+    if (lines.length === 30) break;
+  }
+  return lines;
 }
 
 export function deriveDigest(digest, corrections = [], dateCorrections = []) {
@@ -129,7 +170,8 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
       if (proposal) possibleDates.push({page: line.page, y: line.y, source: line.text, ...proposal});
       return line;
     });
-    dateData.recentDates = recentDates(lines, digest.dateTitles);
+    dateData.recentDates = recentDates(digest.indexVersion >= 3
+      ? lines.filter(line => line.boxed && dateFromLine(line.text, true)) : lines, digest.dateTitles);
     dateData.possibleDates = possibleDates;
     dateData.confirmedDates = confirmedDates;
   }
@@ -138,7 +180,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
     corrections,
     dateCorrections,
     ...dateData,
-    references: referenceIndex(pages),
+    references: referenceIndex([...pages, ...(digest.referenceLines || [])]),
     extracts: pages.filter(page => page.text).map(page => ({
       page: page.page,
       text: page.text.replace(/\s+/g, ' ').slice(0, 240),
@@ -147,7 +189,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
   };
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress) {
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (onProgress) onProgress(0, count);
@@ -155,19 +197,21 @@ export async function scanNote(path, fileApi, commApi, onProgress) {
   const headings = [];
   const titlesForDates = [];
   const linesForDates = [];
+  const referenceLines = [];
   const issues = new Map();
   for (let page = 0; page < count; page++) {
+    if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
     const elements = result(await fileApi.getElements(page, path), `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
     try {
       const titles = result(await fileApi.getTitles(path, [page]), `Titles on page ${page + 1}`);
       if (!Array.isArray(titles)) throw new Error(`Invalid titles on page ${page + 1}`);
-      const strokes = elements.filter(element => element && element.type === 0);
+      let strokes = elements.filter(element => element && element.type === 0);
       const textBoxes = elements
         .filter(element => element && element.type === 500 && typeof element.textBox?.textContentFull === 'string')
         .map(element => element.textBox.textContentFull);
       let size;
-      if (strokes.length || textBoxes.length) {
+      if (strokes.length || textBoxes.length || elements.some(element => element?.type === 700)) {
         size = result(await fileApi.getPageSize(path, page), `Page size ${page + 1}`);
         if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) {
           throw new Error(`Invalid page size on page ${page + 1}`);
@@ -177,9 +221,16 @@ export async function scanNote(path, fileApi, commApi, onProgress) {
         if (!issues.has(page)) issues.set(page, new Set());
         issues.get(page).add(part);
       };
+      const recognitionCache = new Map();
       const recognise = async (selected, part) => {
         if (!selected.length) return '';
-        const response = await commApi.recognizeElements(selected, size);
+        if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
+        const key = selected.map(element => elements.indexOf(element)).join(',');
+        let response = recognitionCache.get(key);
+        if (!response) {
+          response = await commApi.recognizeElements(selected, size);
+          recognitionCache.set(key, response);
+        }
         if (response?.success === false && response.error?.code === 117) {
           warn(part);
           return null;
@@ -192,25 +243,63 @@ export async function scanNote(path, fileApi, commApi, onProgress) {
         if (typeof text !== 'string') throw new Error(`Invalid recognition result on page ${page + 1}`);
         return text;
       };
+      const rectangles = size ? await dateRectangles(elements, size) : [];
+      const protectedNums = new Set(titles.flatMap(title => title?.controlTrailNums || []));
+      const symbols = size ? await pageSymbols(elements, size, protectedNums) : {hashes: [], squares: []};
+      const outlines = new Set(rectangles.map(rectangle => rectangle.element));
+      const hashParts = new Set(symbols.hashes.flatMap(hash => hash.elements));
+      const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
+        [square.element, ...square.changes.map(change => change.element)])]);
+      strokes = strokes.filter(stroke => !outlines.has(stroke) && !symbolParts.has(stroke));
       const handwriting = await recognise(strokes, 'handwriting');
       const text = [...textBoxes, handwriting || ''].join('\n').trim();
       pages.push({page, text, ...(handwriting === null ? {recognitionUnavailable: true} : {})});
-      if (size) {
-        for (const line of headerLines(elements, size.height)) {
-          const parts = [];
-          let ink = [];
-          for (const {element} of line.entries.sort((a, b) => a.box.x1 - b.box.x1)) {
-            if (element.type === 0) {
-              ink.push(element);
-            } else {
-              if (ink.length) parts.push((await recognise(ink, 'dated headers')) || '');
-              ink = [];
-              parts.push(element.textBox.textContentFull || '');
-            }
+      const datesToStraighten = [];
+      const positioned = elements.filter(element => element && !outlines.has(element) && !symbolParts.has(element))
+        .map(element => ({element, box: bounds(element)})).filter(item => item.box);
+      const readEntries = async (entries, part) => {
+        const ordered = entries.slice().sort((a, b) => a.box.x1 - b.box.x1);
+        const parts = [];
+        let ink = [];
+        const flush = async () => {
+          if (ink.length) parts.push((await recognise(ink, part)) || '');
+          ink = [];
+        };
+        for (const {element} of ordered) {
+          if (element.type === 0) ink.push(element);
+          else if (element.type === 500) {
+            await flush();
+            parts.push(element.textBox.textContentFull || '');
           }
-          if (ink.length) parts.push((await recognise(ink, 'dated headers')) || '');
-          const lineText = parts.join(' ').trim();
-          if (lineText) linesForDates.push({page, y: line.top, text: lineText});
+        }
+        await flush();
+        return parts.join(' ').trim();
+      };
+      for (const hash of symbols.hashes) {
+        const inline = positioned.filter(item => {
+          const cy = (item.box.y1 + item.box.y2) / 2;
+          return cy >= hash.box.y1 - 15 && cy <= hash.box.y2 + 15;
+        });
+        const label = await readEntries(inline.filter(item => item.box.x2 < hash.box.x1 - 3), 'references');
+        if (!label) continue;
+        const right = inline.filter(item => item.box.x1 > hash.box.x2);
+        const nearby = right.length && Math.min(...right.map(item => item.box.x1)) - hash.box.x2 < 100;
+        const recognizedRight = nearby ? await readEntries(right, 'references') : '';
+        const number = /^(\d{1,20})(?![\d\w])/.exec(recognizedRight);
+        if (nearby && !number) continue;
+        const suffix = number?.[1] || '';
+        referenceLines.push({page, text: `${label} #${suffix}`});
+      }
+      for (const rectangle of rectangles) {
+        const {box} = rectangle;
+        const inside = positioned.filter(item =>
+          item.box.x1 >= box.x1 && item.box.x2 <= box.x2 &&
+          item.box.y1 >= box.y1 && item.box.y2 <= box.y2);
+        const dateText = await readEntries(inside, 'boxed dates');
+        if (dateText) {
+          linesForDates.push({page, y: box.y1, text: dateText, boxed: true});
+          if (dateFromLine(dateText, true) && rectangle.element.type === 0 &&
+              !rectangle.element.title && !rectangle.element.link) datesToStraighten.push(rectangle);
         }
       }
       for (const title of titles.filter(item => item && item.style >= 1 && item.style <= 4)) {
@@ -226,47 +315,94 @@ export async function scanNote(path, fileApi, commApi, onProgress) {
         }
         if (!titleStrokes.length) {
           warn('titles');
+          if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: ''});
           continue;
         }
         const recognizedTitle = await recognise(titleStrokes, 'titles');
         const titleText = (recognizedTitle || '').replace(/\s+/g, ' ').trim();
         if (!titleText) {
           warn('titles');
+          if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: ''});
           continue;
         }
         if (title.style === 1) headings.push({page, text: titleText});
         if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: titleText});
       }
+      if (datesToStraighten.length && onDateRectangles) await onDateRectangles(page, datesToStraighten);
+      if ((symbols.hashes.length || symbols.squares.length) && onSymbols) await onSymbols(page, symbols);
     } finally {
       for (const element of elements) {
         if (element?.uuid) commApi.recycleElement(element.uuid);
       }
     }
-    if (onProgress && ((page + 1) % 10 === 0 || page + 1 === count)) onProgress(page + 1, count);
+    if (onProgress) onProgress(page + 1, count);
   }
   return deriveDigest({
     updated: Date.now(),
+    indexVersion: 4,
     headings,
     pages,
     dateLines: linesForDates,
     dateTitles: titlesForDates,
+    referenceLines,
     warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
   });
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress) {
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}) {
   const version = activityVersion();
-  const currentPath = () => commApi.getCurrentFilePath().then(response => result(response, 'Current note'));
+  const currentPath = async () => {
+    await assertScope();
+    return result(await commApi.getCurrentFilePath(), 'Current note');
+  };
   if (await currentPath() !== path) throw new Error('The active note changed before indexing');
   if (result(await noteApi.saveCurrentNote(), 'Save current note') !== true) {
     throw new Error('Could not save the current note before indexing');
   }
   if (version !== activityVersion()) throw new Error('The note changed while indexing; try again');
-  const revision = await native.noteRevision(path);
-  const digest = await scanNote(path, fileApi, commApi, onProgress);
+  let revision = await native.noteRevision(path);
+  const checkCurrent = async () => {
+    if (version !== activityVersion() || await currentPath() !== path ||
+        revision !== await native.noteRevision(path) || version !== activityVersion()) {
+      throw new Error('The note changed while indexing; try again');
+    }
+  };
+  const reusable = !force && previous?.indexVersion === 4 && previous.revision === revision &&
+    Array.isArray(previous.pages) && !previous.warnings?.length;
+  const digest = reusable ? previous :
+    await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
+      // Save each targeted shape edit before continuing to read the note file.
+      for (const rectangle of rectangles) {
+        await straightenDateRectangles([rectangle], page, commApi, checkCurrent);
+        if (version !== activityVersion() || await currentPath() !== path) {
+          throw new Error('The note changed while straightening a date rectangle');
+        }
+        if (result(await noteApi.saveCurrentNote(), 'Save straightened rectangle') !== true) {
+          throw new Error('Could not save the straightened date rectangle');
+        }
+        revision = await native.noteRevision(path);
+        if (version !== activityVersion()) throw new Error('The note changed while straightening a date rectangle');
+      }
+    }, async (page, symbols) => {
+      const changes = [...symbols.hashes, ...symbols.squares].flatMap(symbol => symbol.changes);
+      if (changes.length) {
+        await replaceGeometries(changes, page, commApi, checkCurrent);
+        if (version !== activityVersion() || await currentPath() !== path) {
+          throw new Error('The note changed while straightening note symbols');
+        }
+        if (result(await noteApi.saveCurrentNote(), 'Save straightened symbols') !== true) {
+          throw new Error('Could not save the straightened note symbols');
+        }
+        revision = await native.noteRevision(path);
+      }
+      if (onTaskSquares && symbols.squares.length) {
+        await checkCurrent();
+        await onTaskSquares(page, symbols.squares);
+      }
+    });
   if (version !== activityVersion() || await currentPath() !== path ||
       revision !== await native.noteRevision(path) || version !== activityVersion()) {
     throw new Error('The note changed while indexing; try again');
   }
-  return digest;
+  return {...digest, revision};
 }

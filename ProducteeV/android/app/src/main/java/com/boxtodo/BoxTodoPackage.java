@@ -6,12 +6,13 @@ import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.uimanager.ViewManager;
 
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 
 public class BoxTodoPackage implements ReactPackage {
     @Override
     public List<NativeModule> createNativeModules(ReactApplicationContext context) {
-        return Collections.singletonList(new BoxTodoNativeModule(context));
+        return Arrays.asList(new BoxTodoNativeModule(context), new FloatingLauncherModule(context), new ActionIconsModule(context), new NativeDigestsModule(context));
     }
 
     @Override

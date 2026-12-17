@@ -61,34 +61,34 @@ test('serializes concurrent index updates so neither note is lost', async () => 
 
 test('corrections update references and summaries and survive identical rescans', async () => {
     let contents = JSON.stringify({'/note': {
-      updated: 1, pages: [{page: 0, text: 'Reference 12.'}], headings: [], corrections: [],
+      updated: 1, pages: [{page: 0, text: 'Reference #12.'}], headings: [], corrections: [],
     }});
     mockReadText.mockImplementation(async () => contents);
     mockWriteText.mockImplementation(async (_expected, text) => { contents = text; return true; });
     const {saveDigest, saveOcrCorrection} = require('../src/digestStore');
-    await saveOcrCorrection('/note', 0, 'Reference 12.', null, 'Reference 123.');
+    await saveOcrCorrection('/note', 0, 'Reference #12.', null, 'Reference #123.');
     let digest = JSON.parse(contents)['/note'];
     expect(digest.references[0].value).toBe('123');
-    expect(digest.summary.sentences[0].text).toBe('Reference 123.');
-    await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'Reference 12.'}], headings: []});
+    expect(digest.summary.sentences[0].text).toBe('Reference #123.');
+    await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'Reference #12.'}], headings: []});
     digest = JSON.parse(contents)['/note'];
-    expect(digest.corrections[0].text).toBe('Reference 123.');
+    expect(digest.corrections[0].text).toBe('Reference #123.');
     expect(digest.references[0].value).toBe('123');
 });
 
 test('retains but does not apply a correction if source OCR changes', async () => {
     let contents = JSON.stringify({'/note': {
-      updated: 1, pages: [{page: 0, text: 'Old 12'}], headings: [],
-      corrections: [{page: 0, source: 'Old 12', text: 'Corrected 123'}],
+      updated: 1, pages: [{page: 0, text: 'Old #12'}], headings: [],
+      corrections: [{page: 0, source: 'Old #12', text: 'Corrected #123'}],
     }});
     mockReadText.mockImplementation(async () => contents);
     mockWriteText.mockImplementation(async (_expected, text) => { contents = text; return true; });
     const {saveDigest, saveOcrCorrection} = require('../src/digestStore');
-    await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'New 456'}], headings: []});
+    await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'New #456'}], headings: []});
     const digest = JSON.parse(contents)['/note'];
-    expect(digest.corrections[0].text).toBe('Corrected 123');
+    expect(digest.corrections[0].text).toBe('Corrected #123');
     expect(digest.references[0].value).toBe('456');
-    await expect(saveOcrCorrection('/note', 0, 'Old 12', null, 'Stale'))
+    await expect(saveOcrCorrection('/note', 0, 'Old #12', null, 'Stale'))
       .rejects.toThrow('changed while editing');
     expect(mockWriteText).toHaveBeenCalledTimes(1);
 });
