@@ -310,3 +310,11 @@ INFOS: Unsupported notification method: $/setTrace
 2026.12.06 08:52:46 INFO  Shutting down server
 2026.12.06 08:52:46 INFO  Memory monitor stopped
 2026.12.06 08:52:46 INFO  shutting down Metals
+2026.12.17 09:04:05 INFO  Started: Metals version 1.6.9 in folders 'C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main' for client Visual Studio Code 1.151.0.
+2026.12.17 09:04:05 INFO  Memory monitor started
+2026.12.17 09:04:08 WARN  Using H2 2.5.250 which is newer than the version Flyway has been verified with. The latest verified version of H2 is 2.3.232.
+2026.12.17 09:04:11 INFO  skipping build import with status 'Failed'
+2026.12.17 09:04:11 WARN  no build target for: C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoPackage.java
+2026.12.17 09:23:40 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoPackage.java. Using fallback presentation compiler.
+déc. 17, 2026 11:44:16 AM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace

@@ -1,8 +1,10 @@
 package com.supernote.github
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -10,16 +12,21 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
+    private lateinit var pageStatus: TextView
+    private var pageFailed = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,13 +35,74 @@ class MainActivity : AppCompatActivity() {
 
         webView = findViewById(R.id.webView)
         progressBar = findViewById(R.id.progressBar)
+        pageStatus = findViewById(R.id.pageStatus)
 
         configureWebView()
+        findViewById<View>(R.id.githubButton).setOnClickListener { webView.loadUrl(GITHUB_URL) }
+        findViewById<View>(R.id.chatButton).setOnClickListener { openChat() }
+        findViewById<View>(R.id.signInButton).setOnClickListener { webView.loadUrl(SIGN_IN_URL) }
+        findViewById<View>(R.id.planButton).setOnClickListener { webView.loadUrl(PLAN_URL) }
+        findViewById<View>(R.id.reloadButton).setOnClickListener { webView.reload() }
+        findViewById<View>(R.id.backButton).setOnClickListener {
+            if (webView.canGoBack()) webView.goBack() else showNoHistory()
+        }
+        findViewById<View>(R.id.forwardButton).setOnClickListener {
+            if (webView.canGoForward()) webView.goForward() else showNoHistory()
+        }
+        findViewById<View>(R.id.smallerTextButton).setOnClickListener { adjustTextSize(-10) }
+        findViewById<View>(R.id.largerTextButton).setOnClickListener { adjustTextSize(10) }
+        findViewById<View>(R.id.feedbackButton).setOnClickListener {
+            startActivity(Intent(this, FeedbackActivity::class.java))
+        }
 
         if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
+            if (webView.restoreState(savedInstanceState) == null) openChat()
         } else {
-            webView.loadUrl(GITHUB_URL)
+            openChat()
+        }
+    }
+
+    private fun openChat() {
+        val cookies = CookieManager.getInstance().getCookie(GITHUB_URL).orEmpty()
+        val signedInHint = cookies.split(';').any { it.trim() == "logged_in=yes" }
+        webView.loadUrl(if (signedInHint) COPILOT_URL else SIGN_IN_URL)
+    }
+
+    private fun showNoHistory() {
+        Toast.makeText(this, R.string.no_history, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun adjustTextSize(change: Int) {
+        val size = (webView.settings.textZoom + change).coerceIn(80, 160)
+        webView.settings.textZoom = size
+        getPreferences(MODE_PRIVATE).edit().putInt(TEXT_ZOOM_KEY, size).apply()
+        Toast.makeText(this, getString(R.string.text_size_value, size), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateWorkspace(url: String) {
+        val uri = Uri.parse(url)
+        val github = uri.host.equals("github.com", ignoreCase = true)
+        val chat = github &&
+            (uri.path == "/copilot" || uri.path?.startsWith("/copilot/") == true)
+        val signIn = github && uri.path == "/login"
+        val plan = github && (uri.path == "/settings/copilot" ||
+            uri.path?.startsWith("/settings/copilot/") == true)
+        findViewById<View>(R.id.chatButton).isSelected = chat
+        findViewById<View>(R.id.githubButton).isSelected = !chat && !signIn && !plan
+        findViewById<View>(R.id.signInButton).isSelected = signIn
+        findViewById<View>(R.id.planButton).isSelected = plan
+        pageStatus.setText(when {
+            chat -> R.string.page_chat
+            signIn -> R.string.page_sign_in
+            plan -> R.string.page_plan
+            else -> R.string.page_github
+        })
+    }
+
+    private fun applyGitHubLightTheme(view: WebView, url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme == "https" && uri.host.equals("github.com", ignoreCase = true)) {
+            view.evaluateJavascript(LIGHT_THEME_SCRIPT, null)
         }
     }
 
@@ -68,8 +136,7 @@ class MainActivity : AppCompatActivity() {
         // Images on — needed to read issues, PRs, and Copilot responses
         settings.loadsImagesAutomatically = true
 
-        // Keep text zoom at 100% for predictable layout on e-ink screen
-        settings.textZoom = 100
+        settings.textZoom = getPreferences(MODE_PRIVATE).getInt(TEXT_ZOOM_KEY, 100).coerceIn(80, 160)
 
         webView.scrollBarStyle = WebView.SCROLLBARS_INSIDE_OVERLAY
 
@@ -114,13 +181,47 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                pageFailed = false
+                updateWorkspace(url)
                 progressBar.visibility = View.VISIBLE
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 progressBar.visibility = View.GONE
+                if (!pageFailed) {
+                    updateWorkspace(url)
+                    applyGitHubLightTheme(view, url)
+                }
                 // Flush cookies on every page load so login state is durable
                 CookieManager.getInstance().flush()
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                if (!pageFailed) {
+                    updateWorkspace(url)
+                    applyGitHubLightTheme(view, url)
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    pageFailed = true
+                    pageStatus.setText(R.string.page_failed)
+                }
+            }
+
+            @Suppress("DEPRECATION")
+            override fun onReceivedError(
+                view: WebView, errorCode: Int, description: String, failingUrl: String
+            ) {
+                if (android.os.Build.VERSION.SDK_INT < 23) {
+                    pageFailed = true
+                    pageStatus.setText(R.string.page_failed)
+                }
             }
 
             @SuppressLint("WebViewClientOnReceivedSslError")
@@ -131,6 +232,8 @@ class MainActivity : AppCompatActivity() {
             ) {
                 // Cancel on SSL errors — never bypass for security
                 handler.cancel()
+                pageFailed = true
+                pageStatus.setText(R.string.page_failed)
             }
         }
 
@@ -183,6 +286,34 @@ class MainActivity : AppCompatActivity() {
     companion object {
         // GitHub home — includes notifications, issues, PRs, and Copilot
         private const val GITHUB_URL = "https://github.com"
+        private const val COPILOT_URL = "https://github.com/copilot"
+        private const val SIGN_IN_URL = "https://github.com/login?return_to=%2Fcopilot"
+        private const val PLAN_URL = "https://github.com/settings/copilot"
+        private const val TEXT_ZOOM_KEY = "web_text_zoom"
+
+        private const val LIGHT_THEME_SCRIPT = """
+            (function() {
+                if (location.protocol !== 'https:' || location.hostname !== 'github.com') return;
+                var root = document.documentElement;
+                function useLightTheme() {
+                    if (root.getAttribute('data-color-mode') !== 'light')
+                        root.setAttribute('data-color-mode', 'light');
+                    if (root.getAttribute('data-light-theme') !== 'light')
+                        root.setAttribute('data-light-theme', 'light');
+                    if (root.getAttribute('data-dark-theme') !== 'light')
+                        root.setAttribute('data-dark-theme', 'light');
+                    if (root.style.colorScheme !== 'light') root.style.colorScheme = 'light';
+                }
+                useLightTheme();
+                if (!root.__nomadLightThemeObserver) {
+                    root.__nomadLightThemeObserver = new MutationObserver(useLightTheme);
+                    root.__nomadLightThemeObserver.observe(root, {
+                        attributes: true,
+                        attributeFilter: ['data-color-mode', 'data-light-theme', 'data-dark-theme', 'style']
+                    });
+                }
+            })();
+        """
 
         // Mobile browser UA that gets GitHub's responsive mobile layout,
         // equivalent to what the GitHub Android app renders for web content
