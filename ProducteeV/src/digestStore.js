@@ -4,6 +4,7 @@ import {possibleDateFromLine} from './dates';
 
 const {BoxTodoNative} = NativeModules;
 const DIGEST_PATH = '/storage/emulated/0/MyStyle/producteev-digests.json';
+const CHECKPOINTS_KEY = '__scanCheckpoints';
 
 let chain = Promise.resolve();
 
@@ -18,7 +19,32 @@ async function loadDigestSnapshot() {
 }
 
 export async function loadDigests() {
-  return (await loadDigestSnapshot()).data;
+  const {data} = await loadDigestSnapshot();
+  delete data[CHECKPOINTS_KEY];
+  return data;
+}
+
+function checkpoints(data) {
+  const saved = data[CHECKPOINTS_KEY];
+  if (saved === undefined) return {};
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    throw new Error('Invalid ProducteeV scan checkpoints.');
+  }
+  return saved;
+}
+
+export async function loadScanCheckpoint(path) {
+  return checkpoints((await loadDigestSnapshot()).data)[path] ?? null;
+}
+
+export function saveScanCheckpoint(path, checkpoint) {
+  const run = chain.then(async () => {
+    const {text, data} = await loadDigestSnapshot();
+    data[CHECKPOINTS_KEY] = {...checkpoints(data), [path]: checkpoint};
+    await BoxTodoNative.writeDigestTextAtomic(text, JSON.stringify(data));
+  });
+  chain = run.catch(() => {});
+  return run;
 }
 
 export function saveDigest(path, digest) {
@@ -27,6 +53,11 @@ export function saveDigest(path, digest) {
     const corrections = data[path] && 'corrections' in data[path] ? data[path].corrections : [];
     const dateCorrections = data[path] && 'dateCorrections' in data[path] ? data[path].dateCorrections : [];
     data[path] = Array.isArray(digest.pages) ? deriveDigest(digest, corrections, dateCorrections) : digest;
+    if (data[CHECKPOINTS_KEY] !== undefined) {
+      const saved = checkpoints(data);
+      delete saved[path];
+      if (!Object.keys(saved).length) delete data[CHECKPOINTS_KEY];
+    }
     await BoxTodoNative.writeDigestTextAtomic(text, JSON.stringify(data));
   });
   chain = run.catch(() => {});

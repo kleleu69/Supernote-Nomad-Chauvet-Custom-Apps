@@ -189,17 +189,45 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
   };
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning) {
+function validateCheckpoint(checkpoint) {
+  const records = ['headings', 'dateLines', 'dateTitles', 'referenceLines'];
+  if (!checkpoint || checkpoint.checkpointVersion !== 1 || checkpoint.indexVersion !== 4 ||
+      !Number.isInteger(checkpoint.totalPages) || checkpoint.totalPages < 1 ||
+      !Array.isArray(checkpoint.pages) || checkpoint.pages.length > checkpoint.totalPages ||
+      !checkpoint.pages.every((item, page) => item?.page === page && typeof item.text === 'string') ||
+      !records.every(key => Array.isArray(checkpoint[key]) && checkpoint[key].every(item =>
+        Number.isInteger(item?.page) && item.page >= 0 && item.page < checkpoint.pages.length &&
+        typeof item.text === 'string')) ||
+      !['dateLines', 'dateTitles'].every(key => checkpoint[key].every(item => Number.isFinite(item.y))) ||
+      !Array.isArray(checkpoint.warnings) || !checkpoint.warnings.every(item =>
+        Number.isInteger(item?.page) && item.page >= 0 && item.page < checkpoint.pages.length &&
+        Array.isArray(item.parts) && item.parts.every(part => typeof part === 'string'))) {
+    throw new Error('Invalid ProducteeV scan checkpoint; use Refresh index to restart.');
+  }
+}
+
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint} = {}) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
-  if (onProgress) onProgress(0, count);
-  const pages = [];
-  const headings = [];
-  const titlesForDates = [];
-  const linesForDates = [];
-  const referenceLines = [];
-  const issues = new Map();
-  for (let page = 0; page < count; page++) {
+  if (checkpoint) validateCheckpoint(checkpoint);
+  const saved = checkpoint?.totalPages === count ? checkpoint : null;
+  const pages = saved?.pages.slice() || [];
+  const headings = saved?.headings.slice() || [];
+  const titlesForDates = saved?.dateTitles.slice() || [];
+  const linesForDates = saved?.dateLines.slice() || [];
+  const referenceLines = saved?.referenceLines.slice() || [];
+  const issues = new Map((saved?.warnings || []).map(item => [item.page, new Set(item.parts)]));
+  const state = () => ({
+    headings: headings.slice(), pages: pages.slice(), dateLines: linesForDates.slice(),
+    dateTitles: titlesForDates.slice(), referenceLines: referenceLines.slice(),
+    warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
+  });
+  const saveCheckpoint = async () => {
+    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, totalPages: count, ...state()});
+  };
+  await saveCheckpoint();
+  if (onProgress) onProgress(pages.length, count);
+  for (let page = pages.length; page < count; page++) {
     if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
     const elements = result(await fileApi.getElements(page, path), `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
@@ -336,22 +364,20 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         if (element?.uuid) commApi.recycleElement(element.uuid);
       }
     }
+    if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
+    await saveCheckpoint();
     if (onProgress) onProgress(page + 1, count);
   }
   return deriveDigest({
     updated: Date.now(),
     indexVersion: 4,
-    headings,
-    pages,
-    dateLines: linesForDates,
-    dateTitles: titlesForDates,
-    referenceLines,
-    warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
+    ...state(),
   });
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning) {
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0} = {}) {
   const version = activityVersion();
+  const inkVersion = contentVersion();
   const currentPath = async () => {
     await assertScope();
     return result(await commApi.getCurrentFilePath(), 'Current note');
@@ -362,6 +388,11 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   }
   if (version !== activityVersion()) throw new Error('The note changed while indexing; try again');
   let revision = await native.noteRevision(path);
+  if (checkpoint && !force) {
+    validateCheckpoint(checkpoint);
+    if (typeof checkpoint.revision !== 'string') throw new Error('Invalid checkpoint note revision.');
+  }
+  let savedCheckpoint = !force && checkpoint?.revision === revision ? checkpoint : null;
   const checkCurrent = async () => {
     if (version !== activityVersion() || await currentPath() !== path ||
         revision !== await native.noteRevision(path) || version !== activityVersion()) {
@@ -370,6 +401,14 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   };
   const reusable = !force && previous?.indexVersion === 4 && previous.revision === revision &&
     Array.isArray(previous.pages);
+  const updateCheckpointRevision = async () => {
+    // A concurrent pen edit must not make earlier page recognition look current.
+    if (inkVersion !== contentVersion()) throw new Error('The note changed while saving geometry; try again');
+    if (savedCheckpoint && onCheckpoint) {
+      savedCheckpoint = {...savedCheckpoint, revision};
+      await onCheckpoint(savedCheckpoint);
+    }
+  };
   const digest = reusable ? previous :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
       // Save each targeted shape edit before continuing to read the note file.
@@ -382,6 +421,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
           throw new Error('Could not save the straightened date rectangle');
         }
         revision = await native.noteRevision(path);
+        await updateCheckpointRevision();
         if (version !== activityVersion()) throw new Error('The note changed while straightening a date rectangle');
       }
     }, async (page, symbols) => {
@@ -395,12 +435,20 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
           throw new Error('Could not save the straightened note symbols');
         }
         revision = await native.noteRevision(path);
+        await updateCheckpointRevision();
       }
       if (onTaskSquares && symbols.squares.length) {
         await checkCurrent();
         await onTaskSquares(page, symbols.squares);
       }
-    }, onWarning);
+    }, onWarning, {
+      checkpoint: savedCheckpoint,
+      onCheckpoint: async snapshot => {
+        await checkCurrent();
+        savedCheckpoint = {...snapshot, revision};
+        if (onCheckpoint) await onCheckpoint(savedCheckpoint);
+      },
+    });
   if (version !== activityVersion() || await currentPath() !== path ||
       revision !== await native.noteRevision(path) || version !== activityVersion()) {
     throw new Error('The note changed while indexing; try again');
