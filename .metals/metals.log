@@ -318,3 +318,5 @@ INFOS: Unsupported notification method: $/setTrace
 2026.12.17 09:23:40 INFO  no build target found for C:\Users\Karim\Downloads\Supernote-Nomad-Chauvet-Custom-Apps-main\ProducteeV\android\app\src\main\java\com\boxtodo\BoxTodoPackage.java. Using fallback presentation compiler.
 déc. 17, 2026 11:44:16 AM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
 INFOS: Unsupported notification method: $/setTrace
+déc. 17, 2026 3:44:45 PM org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint notify
+INFOS: Unsupported notification method: $/setTrace
