@@ -23,21 +23,22 @@ import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
 import {createIdleScheduler, scanCurrentNote} from './src/digests';
-import {saveDigest} from './src/digestStore';
+import {loadDigests, saveDigest} from './src/digestStore';
+import {syncNativeDigest} from './src/nativeDigests';
+import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
   BOX_MAX,
   applyProviderRows,
   bboxFromRecognize,
   bboxOfPoints,
+  checkMarkInBox,
   cleanTitle,
   counts,
   dueFrom,
   emrToPixel,
   findTickedTask,
   isBoxSized,
-  isCheckMark,
   isSquarePath,
-  isTickInBox,
   linkInfo,
   noteName,
   openTasks,
@@ -45,7 +46,7 @@ import {
   textBandRect,
 } from './src/geometry';
 
-const {BoxTodoNative} = NativeModules;
+const {BoxTodoNative, FloatingLauncher} = NativeModules;
 const NativePluginAPI = TurboModuleRegistry.get('NativePluginAPI');
 
 function blog(msg) {
@@ -62,6 +63,43 @@ function unwrapR(r) {
 
 function toast(msg) {
   ToastAndroid.show(msg, ToastAndroid.LONG);
+}
+
+function reportFloatingError(error) {
+  blog(`[floating] ${error && error.message ? error.message : String(error)}`);
+  toast(`ProducteeV floating icon: ${error && error.message ? error.message : String(error)}`);
+}
+
+async function restoreFloatingLauncher(path) {
+  if (!FloatingLauncher) return;
+  if (typeof path === 'string' && /\.note$/i.test(path)) {
+    if (await FloatingLauncher.canShow()) await FloatingLauncher.resume();
+  } else {
+    await FloatingLauncher.suspend();
+  }
+}
+
+async function restoreCurrentNoteLauncher() {
+  const note = await readActiveNote();
+  await restoreFloatingLauncher(note?.path);
+}
+
+let activeNotePath = '';
+function setActiveNote(path) {
+  if (activeNotePath === path) return;
+  activeNotePath = path;
+  if (path) digestUpdatedAt.delete(path);
+  noteActivityVersion++;
+  pageSize = null;
+  scheduleNoteDigest.cancel();
+  digestRescanPending = false;
+  DeviceEventEmitter.emit('producteev_active_note_changed', path);
+}
+
+async function readActiveNote() {
+  const note = await getActiveNote();
+  setActiveNote(note?.path || '');
+  return note;
 }
 
 function fmtDate(ms) {
@@ -130,11 +168,14 @@ function recycleRaw(els) {
 
 // ---- Sync with the To-Do app ------------------------------------------------------------
 async function syncWithTodoApp() {
+  const note = await readActiveNote();
+  if (!note) return;
   return updateState(async s => {
-    const ids = s.tasks.map(t => t.taskId).filter(Boolean);
+    const ids = s.tasks.filter(t => t.path === note.path).map(t => t.taskId).filter(Boolean);
     if (!ids.length) return false;
     const rows = await BoxTodoNative.getTasks(ids);
-    return applyProviderRows(s, rows);
+    await assertActiveNote(note);
+    return applyProviderRows({...s, tasks: s.tasks.filter(task => task.path === note.path)}, rows);
   });
 }
 
@@ -144,11 +185,8 @@ let digestRescanPending = false;
 const digestUpdatedAt = new Map();
 let noteActivityVersion = 0;
 const scheduleNoteDigest = createIdleScheduler(() => {
-  PluginCommAPI.getCurrentFilePath()
-    .then(response => {
-      if (!response || !response.success) throw new Error('Current note lookup failed');
-      return updateNoteDigests(response.result);
-    })
+  readActiveNote()
+    .then(note => note && updateNoteDigests(note.path))
     .catch(e => {
       blog(`[digest] ${e && e.message}`);
       toast('ProducteeV could not identify the current note.');
@@ -157,6 +195,8 @@ const scheduleNoteDigest = createIdleScheduler(() => {
 
 async function updateNoteDigests(path, force = false) {
   if (!path || !/\.note$/i.test(path)) return;
+  const note = await readActiveNote();
+  if (!note || note.path !== path) return;
   if (digestBusy) {
     if (force) toast('ProducteeV is already indexing a note.');
     else digestRescanPending = true;
@@ -167,23 +207,64 @@ async function updateNoteDigests(path, force = false) {
   digestBusy = true;
   try {
     if (!(await ensurePerms())) throw new Error('File permission is required');
+    const previous = (await loadDigests())[path];
     const digest = await scanCurrentNote(
       path, PluginFileAPI, PluginCommAPI, PluginNoteAPI, BoxTodoNative, () => noteActivityVersion,
       (page, total) => DeviceEventEmitter.emit('producteev_index_progress', {path, page, total}),
+      previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
+      () => assertNoteScope(note),
     );
+    await assertActiveNote(note);
     await saveDigest(path, digest);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
+    if (digest.summary?.lines?.length) {
+      try {
+        await assertActiveNote(note);
+        const exported = await syncNativeDigest(path, digest.summary.lines.map(line => line.text));
+        blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
+      } catch (error) {
+        if (error instanceof NoteContextChangedError) throw error;
+        digestUpdatedAt.delete(path);
+        blog(`[native-digest] ${error && error.message}`);
+        toast(`Note indexed; native Digest update failed: ${error && error.message ? error.message : 'unknown error'}`);
+      }
+    }
   } catch (e) {
     blog(`[digest] ${e && e.message}`);
-    toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
+    if (!(e instanceof NoteContextChangedError) && activeNotePath === path) {
+      toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
+    }
   } finally {
     digestBusy = false;
     DeviceEventEmitter.emit('producteev_index_progress', null);
-    if (digestRescanPending) {
+    if (digestRescanPending && activeNotePath) {
       digestRescanPending = false;
       scheduleNoteDigest();
     }
+  }
+}
+
+async function reconcileTaskSquares(path, page, squares, note) {
+  const completed = [];
+  await updateState(state => {
+    let changed = false;
+    for (const square of squares) {
+      const task = state.tasks.find(item => item.path === path && item.page0 === page && item.box &&
+        Math.abs((item.box.x1 + item.box.x2 - square.originalBox.x1 - square.originalBox.x2) / 2) < 12 &&
+        Math.abs((item.box.y1 + item.box.y2 - square.originalBox.y1 - square.originalBox.y2) / 2) < 12);
+      if (!task) continue;
+      if (JSON.stringify(task.box) !== JSON.stringify(square.box)) {
+        task.box = square.box;
+        changed = true;
+      }
+      if (square.checked && task.status === 'open') completed.push(task);
+    }
+    return changed;
+  });
+  for (const task of completed) {
+    await assertActiveNote(note);
+    await completeFromTick(task, note);
   }
 }
 
@@ -213,7 +294,10 @@ async function remindOnNoteOpen(path) {
   try {
     await syncWithTodoApp();
     const now = Date.now();
-    const s = await loadState();
+    const stored = await loadState();
+    const s = {...stored, tasks: stored.tasks.filter(task => task.path === path)};
+    const note = await readActiveNote();
+    if (!note || note.path !== path) return;
     const c = counts(s, now, path);
     const r = remindersFor(s, now);
     blog(`[open] ${path} open=${c.open} overdue=${c.overdue} inNote=${c.inNote} monday=${r.monday} overdueAlert=${r.overdue}`);
@@ -222,6 +306,7 @@ async function remindOnNoteOpen(path) {
         st.lastMonday = r.key;
         return true;
       });
+      await assertActiveNote(note);
       await showDialog(
         `ProducteeV – Monday chase\n${c.open} task(s) ongoing${c.overdue ? `, ${c.overdue} overdue` : ''}:\n\n${summaryLines(s, now)}`,
       );
@@ -230,12 +315,11 @@ async function remindOnNoteOpen(path) {
         st.lastOverdue = r.key;
         return true;
       });
+      await assertActiveNote(note);
       await showDialog(`ProducteeV – ${c.overdue} overdue task(s)\n\n${summaryLines(s, now)}`);
     } else if (c.open > 0) {
       toast(
-        c.inNote
-          ? `☐ ${c.inNote} open box task(s) in this note · ${c.open} ongoing in total`
-          : `☐ ${c.open} box task(s) ongoing${c.overdue ? ` · ${c.overdue} overdue` : ''}`,
+        `☐ ${c.open} open box task(s) in this note${c.overdue ? ` · ${c.overdue} overdue` : ''}`,
       );
     }
   } catch (e) {
@@ -247,16 +331,24 @@ async function remindOnNoteOpen(path) {
 
 // ---- Box → To-Do -----------------------------------------------------------------------------
 async function createFromBox(path, page0, box) {
+  const note = await readActiveNote();
+  if (!note || note.path !== path) throw new NoteContextChangedError();
+  const check = async () => {
+    await assertActiveNote(note);
+    if (unwrapR(await PluginCommAPI.getCurrentPageNum()) !== page0) throw new NoteContextChangedError();
+  };
   let lassoEls = [];
   let lassoed = false;
   try {
     const rect = textBandRect(box);
     if (rect.right - rect.left < 20) return false;
+    await check();
     lassoed = !!unwrapR(await PluginCommAPI.lassoElements(rect));
     if (!lassoed) {
       blog(`[box] no text left of box ${JSON.stringify(box)}`);
       return false;
     }
+    await check();
     lassoEls = unwrapR(await PluginCommAPI.getLassoElements()) || [];
     const textEls = lassoEls.filter(e => e && ![700, 800].includes(e.type));
     if (!textEls.length) {
@@ -265,8 +357,10 @@ async function createFromBox(path, page0, box) {
     }
     let text = '';
     try {
+      await check();
       text = unwrapR(await PluginCommAPI.recognizeElements(textEls, await getPageSize())) || '';
     } catch (e) {
+      if (e instanceof NoteContextChangedError) throw e;
       blog(`[box] ocr err ${e && e.message}`);
     }
     const page1 = page0 + 1;
@@ -274,6 +368,7 @@ async function createFromBox(path, page0, box) {
     const title = cleanTitle(text, `${noteName(path)} p.${page1}`);
     const now = Date.now();
     const due = dueFrom(now);
+    await check();
     const taskId = await BoxTodoNative.createTask(
       title,
       due,
@@ -299,14 +394,18 @@ async function createFromBox(path, page0, box) {
       });
       return true;
     });
-    toast(`☐ To-Do added: “${title}” · due ${fmtDate(due)} · ${openTasks(s).length} ongoing`);
+    await check();
+    toast(`☐ To-Do added: “${title}” · due ${fmtDate(due)} · ${openTasks(s).filter(task => task.path === path).length} ongoing`);
     DeviceEventEmitter.emit('boxtodo_changed');
     return true;
   } finally {
     if (lassoed) {
       try {
+        await check();
         await PluginCommAPI.setLassoBoxState(2);
-      } catch {}
+      } catch (error) {
+        if (!(error instanceof NoteContextChangedError)) blog(`[box] lasso cleanup failed: ${String(error)}`);
+      }
     }
     for (const e of lassoEls) {
       try {
@@ -316,11 +415,13 @@ async function createFromBox(path, page0, box) {
   }
 }
 
-async function completeFromTick(task) {
+async function completeFromTick(task, note) {
+  await assertActiveNote(note);
   await completeTrackedTask(task.taskId, BoxTodoNative.completeTask, updateState);
   const s = await loadState();
   blog(`[tick] ${task.taskId} completed`);
-  toast(`☑ Done: “${task.title}” · ${openTasks(s).length} still ongoing`);
+  await assertActiveNote(note);
+  toast(`☑ Done: “${task.title}” · ${openTasks(s).filter(item => item.path === note.path).length} still ongoing`);
   DeviceEventEmitter.emit('boxtodo_changed');
 }
 
@@ -341,9 +442,10 @@ async function classify(el, s) {
   if (!b) return null;
   // A stroke landing inside an open tracked box (any note; the caller checks note + page).
   let tick = false;
-  if (el.type === 0 && openTasks(s).some(t => isTickInBox(b, t.box))) {
+  if (el.type === 0 && openTasks(s).some(t => t.box &&
+      b.x2 >= t.box.x1 && b.x1 <= t.box.x2 && b.y2 >= t.box.y1 && b.y1 <= t.box.y2)) {
     pts = pts || (await strokePixels(el));
-    tick = isCheckMark(pts);
+    tick = openTasks(s).some(t => checkMarkInBox(pts, t.box));
   }
   if (el.type === 0 && isBoxSized(b)) {
     pts = pts || (await strokePixels(el));
@@ -352,7 +454,7 @@ async function classify(el, s) {
       b = bboxOfPoints(pts) || b;
     }
   }
-  return tick || box ? {bbox: b, tick, box} : null;
+  return tick || box ? {bbox: b, tick, box, points: pts} : null;
 }
 
 let busy = false;
@@ -367,6 +469,12 @@ async function handlePenUp(els, timingTicket) {
   }
   busy = true;
   try {
+    const note = await readActiveNote();
+    if (!note) return;
+    const path = note.path;
+    const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
+    if (typeof page0 !== 'number') return;
+    scheduleNoteDigest();
     const s = await loadState();
     let hit = null;
     for (const el of els) {
@@ -383,7 +491,8 @@ async function handlePenUp(els, timingTicket) {
     const contextDue = Date.now() - lastContextCheck >= 30000;
     if (!hit && !dailyDue && !contextDue) return;
 
-    const path = unwrapR(await PluginCommAPI.getCurrentFilePath());
+    await assertActiveNote(note);
+    restoreFloatingLauncher(path).catch(reportFloatingError);
     if (!path || !/\.note$/i.test(path)) return;
     lastContextCheck = Date.now();
     if (dailyDue || path !== lastNotePath) {
@@ -392,17 +501,15 @@ async function handlePenUp(els, timingTicket) {
       remindOnNoteOpen(path);
     }
     if (!hit) return;
-    const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
-    if (typeof page0 !== 'number') return;
     if (!(await ensurePerms())) {
       toast('ProducteeV needs file permission');
       return;
     }
 
     if (hit.tick) {
-      const t = findTickedTask(s, path, page0, hit.bbox);
+      const t = findTickedTask(s, path, page0, hit.bbox, hit.points);
       if (t) {
-        await completeFromTick(t);
+        await completeFromTick(t, note);
         return;
       }
     }
@@ -427,7 +534,9 @@ async function handlePenUp(els, timingTicket) {
     await createFromBox(path, page0, hit.bbox);
   } catch (e) {
     blog(`[pen] err ${e && e.message}`);
-    toast(`ProducteeV: ${e && e.message ? e.message : 'could not process pen stroke'}`);
+    if (!(e instanceof NoteContextChangedError)) {
+      toast(`ProducteeV: ${e && e.message ? e.message : 'could not process pen stroke'}`);
+    }
   } finally {
     recycleRaw(els);
     busy = false;
@@ -445,7 +554,6 @@ if (GESTURE_TIMING_ENABLED) {
 PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {
     noteActivityVersion++;
-    scheduleNoteDigest();
     handlePenUp(els, penTiming.ticket());
   },
 });
@@ -461,7 +569,76 @@ DeviceEventEmitter.addListener('boxtodo_tasks_changed', () => {
 });
 
 DeviceEventEmitter.addListener('producteev_refresh_digest', path => {
-  updateNoteDigests(path, true);
+  updateNoteDigests(path, true).catch(reportFloatingError);
+});
+
+DeviceEventEmitter.addListener('producteev_note_scope', event => {
+  noteActivityVersion++;
+  if (!event.active) {
+    setActiveNote('');
+    scheduleNoteDigest.cancel();
+    digestRescanPending = false;
+    if (panelVisible) {
+      panelVisible = false;
+      PluginManager.closePluginView().catch(error => blog(`[context] ${error && error.message}`));
+    }
+  } else {
+    readActiveNote()
+      .then(note => {
+        if (note) {
+          scheduleNoteDigest();
+          DeviceEventEmitter.emit('boxtodo_changed');
+        }
+      })
+      .catch(reportFloatingError);
+  }
+});
+
+DeviceEventEmitter.addListener('producteev_floating_error', reportFloatingError);
+let panelVisible = false;
+let floatingToggleBusy = false;
+DeviceEventEmitter.addListener('producteev_panel_visibility', visible => {
+  panelVisible = visible === true;
+});
+DeviceEventEmitter.addListener('producteev_floating_open', async () => {
+  if (floatingToggleBusy) return;
+  floatingToggleBusy = true;
+  try {
+    if (panelVisible) {
+      if (await PluginManager.closePluginView() !== true) throw new Error('Could not fold the ProducteeV panel');
+      panelVisible = false;
+      return;
+    }
+    const note = await readActiveNote();
+    if (!note) {
+      throw new Error('Open a note before using ProducteeV');
+    }
+    if (await PluginManager.showPluginView() !== true) throw new Error('Could not open the ProducteeV panel');
+    panelVisible = true;
+    updateNoteDigests(note.path).catch(reportFloatingError);
+    syncWithTodoApp()
+      .then(() => DeviceEventEmitter.emit('boxtodo_changed'))
+      .catch(reportFloatingError);
+  } catch (error) {
+    reportFloatingError(error);
+  } finally {
+    floatingToggleBusy = false;
+  }
+});
+
+PluginManager.registerPluginLifeListener({
+  onMsg(event) {
+    if (event.state === 3 || event.state === 4 || event.state === 5) panelVisible = false;
+    if (!FloatingLauncher) return;
+    if (event.state === 4 || event.state === 5) {
+      noteActivityVersion++;
+      setActiveNote('');
+      scheduleNoteDigest.cancel();
+      FloatingLauncher.suspend().catch(reportFloatingError);
+    } else if (event.state === 1 || event.state === 2) {
+      restoreCurrentNoteLauncher().catch(reportFloatingError);
+    }
+  },
 });
 
 (async () => {
@@ -472,7 +649,7 @@ DeviceEventEmitter.addListener('producteev_refresh_digest', path => {
     blog(`[boot] observer err ${e && e.message}`);
     toast('ProducteeV could not observe To-Do changes; refresh using the toolbar.');
   }
-  await ensurePerms();
+  if (FloatingLauncher) restoreCurrentNoteLauncher().catch(reportFloatingError);
 })();
 
 // ---- Toolbar button: task panel ------------------------------------------------------------------
@@ -484,8 +661,13 @@ PluginManager.registerButton(1, ['NOTE'], {
 });
 PluginManager.registerButtonListener({
   onButtonPress() {
-    PluginCommAPI.getCurrentFilePath()
-      .then(response => updateNoteDigests(unwrapR(response)))
+    panelVisible = true;
+    readActiveNote()
+      .then(note => {
+        const path = note?.path;
+        restoreFloatingLauncher(path).catch(reportFloatingError);
+        return updateNoteDigests(path);
+      })
       .catch(e => {
         blog(`[digest] ${e && e.message}`);
         toast('ProducteeV could not identify the current note.');

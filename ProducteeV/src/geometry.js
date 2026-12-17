@@ -59,12 +59,12 @@ export function emrToPixel(p, maxX, maxY, W, H) {
  * on its bbox edges and visits all four corners; round letters (o, a, 0, D) leave
  * the corners empty and wander off the edges.
  */
-export function isSquarePath(pts) {
+export function isSquarePath(pts, cornerFraction = 0.17) {
   const b = bboxOfPoints(pts);
   if (!isBoxSized(b) || pts.length < 4) return false;
   const side = Math.max(b.x2 - b.x1, b.y2 - b.y1);
   const edgeTol = 0.13 * side;
-  const cornerTol = 0.17 * side;
+  const cornerTol = cornerFraction * side;
   let onEdge = 0;
   for (const p of pts) {
     const d = Math.min(p.x - b.x1, b.x2 - p.x, p.y - b.y1, b.y2 - p.y);
@@ -160,6 +160,60 @@ export function isCheckMark(points) {
     points[bottom].y - last.y >= height * 0.2;
 }
 
+export function checkMarkInBox(points, box) {
+  if (!box || !isCheckMark(points)) return false;
+  const stroke = bboxOfPoints(points);
+  const side = Math.max(box.x2 - box.x1, box.y2 - box.y1);
+  if (Math.max(stroke.x2 - stroke.x1, stroke.y2 - stroke.y1) > side * 2.4) return false;
+  const bottom = points.reduce((a, b) => a.y > b.y ? a : b);
+  const pad = side * 0.1;
+  return bottom.x >= box.x1 - pad && bottom.x <= box.x2 + pad &&
+    bottom.y >= box.y1 - pad && bottom.y <= box.y2 + pad;
+}
+
+export async function replaceGeometries(changes, page, commApi, checkCurrent) {
+  const layers = new Map();
+  for (const change of changes) {
+    const source = change.element;
+    if (![0, 700].includes(source.type) || source.title || source.link ||
+        !Number.isInteger(source.numInPage) || source.numInPage < 1 ||
+        !Number.isInteger(source.layerNum) || source.layerNum < 0) {
+      throw new Error('Cannot safely identify the note symbol to straighten');
+    }
+    if (!layers.has(source.layerNum)) layers.set(source.layerNum, []);
+    if (layers.get(source.layerNum).some(item => item.element.numInPage === source.numInPage)) {
+      throw new Error('Overlapping note symbols cannot be safely straightened');
+    }
+    layers.get(source.layerNum).push(change);
+  }
+  for (const [layer, group] of layers) {
+    await checkCurrent();
+    const created = [];
+    try {
+      for (const {element, geometry} of group) {
+        const response = await commApi.createElement(700);
+        if (!response?.success || !response.result?.uuid) {
+          throw new Error(response?.error?.message || 'Could not create a note geometry');
+        }
+        const shape = response.result;
+        created.push(shape);
+        shape.pageNum = page;
+        shape.layerNum = layer;
+        shape.numInPage = element.numInPage;
+        shape.geometry = geometry;
+      }
+      await checkCurrent();
+      const response = await commApi.modifyPageElements(created, page, layer);
+      if (!response?.success || !(response.result === true ||
+          (Array.isArray(response.result) && created.every(shape => response.result.includes(shape.numInPage))))) {
+        throw new Error(response?.error?.message || 'Supernote did not confirm the note symbols were straightened');
+      }
+    } finally {
+      for (const shape of created) commApi.recycleElement(shape.uuid);
+    }
+  }
+}
+
 export function taskUrl(taskId) {
   return `intent://${LINK_HOST}/t/${taskId}`;
 }
@@ -229,8 +283,9 @@ export function remindersFor(state, now) {
 }
 
 /** The open task whose box a stroke ticks, on the same note page. */
-export function findTickedTask(state, path, page0, strokeBox) {
-  return openTasks(state).find(t => t.path === path && t.page0 === page0 && isTickInBox(strokeBox, t.box)) || null;
+export function findTickedTask(state, path, page0, strokeBox, points) {
+  return openTasks(state).find(t => t.path === path && t.page0 === page0 &&
+    (points ? checkMarkInBox(points, t.box) : isTickInBox(strokeBox, t.box))) || null;
 }
 
 /** Apply current To-Do provider fields to tracked tasks. */

@@ -4,19 +4,32 @@ const mockSetLassoStrokeLink = jest.fn();
 const mockDigestScheduler = {};
 const mockScanDigest = jest.fn().mockResolvedValue({});
 const mockSaveDigest = jest.fn().mockResolvedValue();
+const mockSyncNativeDigest = jest.fn().mockResolvedValue({status: 'created', row: {id: '12'}});
+const mockEvents = {};
+const mockLife = {};
+const mockFloating = {
+  getNoteContext: jest.fn().mockResolvedValue({active: true, revision: 1}),
+  canShow: jest.fn().mockResolvedValue(true),
+  resume: jest.fn().mockResolvedValue(true),
+  suspend: jest.fn().mockResolvedValue(),
+};
 const mockNative = {
   appendLog: jest.fn().mockResolvedValue(true),
   noteIds: jest.fn().mockResolvedValue({fileId: 'file', pageId: 'page'}),
   createTask: jest.fn().mockResolvedValue('test-task'),
+  completeTask: jest.fn().mockResolvedValue(true),
   getTasks: jest.fn().mockResolvedValue([]),
   startTaskObserver: jest.fn().mockResolvedValue(true),
 };
 
 jest.mock('react-native', () => ({
   AppRegistry: {registerComponent: jest.fn()},
-  DeviceEventEmitter: {addListener: jest.fn(), emit: jest.fn()},
+  DeviceEventEmitter: {
+    addListener: jest.fn((name, listener) => { mockEvents[name] = listener; return {remove: jest.fn()}; }),
+    emit: jest.fn(),
+  },
   Image: {resolveAssetSource: () => ({uri: 'icon'})},
-  NativeModules: {BoxTodoNative: mockNative},
+  NativeModules: {BoxTodoNative: mockNative, FloatingLauncher: mockFloating},
   ToastAndroid: {LONG: 1, show: jest.fn()},
   TurboModuleRegistry: {get: () => ({recycleElement: jest.fn()})},
 }));
@@ -32,11 +45,15 @@ jest.mock('../src/store', () => ({
 jest.mock('../src/digests', () => ({
   createIdleScheduler: callback => {
     mockDigestScheduler.run = callback;
-    return jest.fn();
+    const schedule = jest.fn();
+    schedule.cancel = jest.fn();
+    mockDigestScheduler.schedule = schedule;
+    return schedule;
   },
   scanCurrentNote: mockScanDigest,
 }));
-jest.mock('../src/digestStore', () => ({saveDigest: mockSaveDigest}));
+jest.mock('../src/digestStore', () => ({saveDigest: mockSaveDigest, loadDigests: async () => ({})}));
+jest.mock('../src/nativeDigests', () => ({syncNativeDigest: mockSyncNativeDigest}));
 jest.mock('sn-plugin-lib', () => ({
   ElementDataAccessor: class {
     async size() { return 5; }
@@ -55,6 +72,9 @@ jest.mock('sn-plugin-lib', () => ({
     registerMotionListener: (type, listener) => { mockPenListeners.motion = listener; },
     registerButton: jest.fn(),
     registerButtonListener: jest.fn(),
+    registerPluginLifeListener: listener => { mockLife.listener = listener; },
+    showPluginView: jest.fn().mockResolvedValue(true),
+    closePluginView: jest.fn().mockResolvedValue(true),
   },
   PluginCommAPI: {
     getCurrentFilePath: jest.fn().mockResolvedValue({success: true, result: '/Note/test.note'}),
@@ -173,4 +193,123 @@ test('a failed index can retry immediately, but a successful index is throttled'
   mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(mockScanDigest).toHaveBeenCalledTimes(2);
+});
+
+test('indexing reconciles the resized tracked square and completes its existing checked task', async () => {
+  const previous = mockState.tasks;
+  const box = {x1: 500, y1: 700, x2: 540, y2: 740};
+  const normalized = {x1: 496, y1: 696, x2: 544, y2: 744};
+  mockState.tasks = [{taskId: 'checked-task', title: 'Task', path: '/Note/test.note', page0: 0, box, status: 'open'}];
+  mockNative.completeTask.mockClear();
+  mockScanDigest.mockImplementationOnce(async (...args) => {
+    await args[9](0, [{originalBox: box, box: normalized, checked: true}]);
+    return {};
+  });
+
+  try {
+    mockEvents.producteev_refresh_digest('/Note/test.note');
+    for (let i = 0; i < 30 && mockState.tasks[0].status !== 'done'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(mockNative.completeTask).toHaveBeenCalledWith('checked-task');
+    expect(mockState.tasks[0]).toMatchObject({box: normalized, status: 'done'});
+  } finally {
+    mockState.tasks = previous;
+  }
+});
+
+test('a native Digest failure is explicit without losing the successfully saved plugin index', async () => {
+  const {ToastAndroid} = require('react-native');
+  const digest = {summary: {lines: [{page: 0, text: 'Note overview'}]}};
+  mockSyncNativeDigest.mockRejectedValueOnce(new Error('Digest permission denied'));
+  mockScanDigest.mockResolvedValueOnce(digest);
+  const savedBefore = mockSaveDigest.mock.calls.length;
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  for (let i = 0; i < 30 && mockSyncNativeDigest.mock.calls.length === 0; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  expect(mockSaveDigest.mock.calls.length).toBe(savedBefore + 1);
+  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', ['Note overview']);
+  expect(ToastAndroid.show).toHaveBeenCalledWith(
+    'Note indexed; native Digest update failed: Digest permission denied', ToastAndroid.LONG,
+  );
+  expect(mockSaveDigest.mock.invocationCallOrder[savedBefore])
+    .toBeLessThan(mockSyncNativeDigest.mock.invocationCallOrder[0]);
+});
+
+test('floating taps unfold and fold the panel without hiding the launcher', async () => {
+  const {PluginManager} = require('sn-plugin-lib');
+  mockFloating.suspend.mockClear();
+  await mockEvents.producteev_floating_open();
+  expect(PluginManager.showPluginView).toHaveBeenCalledTimes(1);
+  await mockEvents.producteev_floating_open();
+  expect(PluginManager.closePluginView).toHaveBeenCalledTimes(1);
+  mockEvents.producteev_panel_visibility(true);
+  await mockEvents.producteev_floating_open();
+  expect(PluginManager.closePluginView).toHaveBeenCalledTimes(2);
+  mockLife.listener.onMsg({state: 3});
+  expect(mockFloating.suspend).not.toHaveBeenCalled();
+  await mockEvents.producteev_floating_open();
+  expect(PluginManager.showPluginView).toHaveBeenCalledTimes(2);
+  mockLife.listener.onMsg({state: 4});
+  expect(mockFloating.suspend).toHaveBeenCalledTimes(1);
+});
+
+test('failed folding is reported and leaves the panel available for a retry', async () => {
+  const {PluginManager} = require('sn-plugin-lib');
+  const {ToastAndroid} = require('react-native');
+  PluginManager.closePluginView.mockClear().mockResolvedValueOnce(false);
+  mockEvents.producteev_panel_visibility(true);
+  await mockEvents.producteev_floating_open();
+  expect(ToastAndroid.show).toHaveBeenCalledWith(expect.stringContaining('Could not fold'), ToastAndroid.LONG);
+  await mockEvents.producteev_floating_open();
+  expect(PluginManager.closePluginView).toHaveBeenCalledTimes(2);
+});
+
+test('outside Notes, cached paths cannot trigger pen processing or forced/idle indexing', async () => {
+  const {PluginCommAPI} = require('sn-plugin-lib');
+  const scans = mockScanDigest.mock.calls.length;
+  const tasks = mockNative.createTask.mock.calls.length;
+  PluginCommAPI.lassoElements.mockClear();
+  mockFloating.getNoteContext.mockResolvedValue({active: false, revision: 2});
+  mockEvents.producteev_note_scope({active: false, revision: 2});
+  expect(mockDigestScheduler.schedule.cancel).toHaveBeenCalled();
+  mockPenListeners.event_pen_up.onMsg([{type: 0}]);
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockScanDigest).toHaveBeenCalledTimes(scans);
+  expect(mockNative.createTask).toHaveBeenCalledTimes(tasks);
+  expect(PluginCommAPI.lassoElements).not.toHaveBeenCalled();
+  mockFloating.getNoteContext.mockResolvedValue({active: true, revision: 3});
+});
+
+test('leaving Notes discards an in-flight overview before saving or native Digest export', async () => {
+  let finish;
+  const started = mockScanDigest.mock.calls.length;
+  const saved = mockSaveDigest.mock.calls.length;
+  const exported = mockSyncNativeDigest.mock.calls.length;
+  mockScanDigest.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  for (let i = 0; i < 30 && mockScanDigest.mock.calls.length === started; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  expect(finish).toBeDefined();
+  mockFloating.getNoteContext.mockResolvedValue({active: false, revision: 4});
+  mockEvents.producteev_note_scope({active: false, revision: 4});
+  finish({summary: {lines: [{page: 0, text: 'Old note overview'}]}});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockSaveDigest).toHaveBeenCalledTimes(saved);
+  expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported);
+  mockFloating.getNoteContext.mockResolvedValue({active: true, revision: 5});
+});
+
+test('active-note To-Do synchronization does not complete tasks from other notes', async () => {
+  const foreign = {taskId: 'foreign', title: 'Other note', path: '/Note/other.note', status: 'open'};
+  mockState.tasks.push(foreign);
+  mockEvents.boxtodo_tasks_changed();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(foreign.status).toBe('open');
+  expect(mockNative.getTasks.mock.calls.at(-1)[0]).not.toContain('foreign');
+  mockState.tasks.splice(mockState.tasks.indexOf(foreign), 1);
 });

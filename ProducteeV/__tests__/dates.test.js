@@ -1,4 +1,4 @@
-import {dateFromLine, headerLines, possibleDateFromLine, recentDates} from '../src/dates';
+import {dateFromLine, dateRectangles, headerLines, possibleDateFromLine, recentDates, straightenDateRectangles} from '../src/dates';
 
 test.each([
   ['Réunion 05/12/2026 équipe', '2026-12-05'],
@@ -14,6 +14,14 @@ test.each(['31/02/2026', '29/02/2025', '20/12', '12/5/123'])('rejects invalid or
   expect(dateFromLine(text)).toBeNull();
 });
 
+test('only date-only contents qualify for automatic rectangle straightening', () => {
+  expect(dateFromLine('05 / 12 / 2026', true)?.date).toBe('2026-12-05');
+  expect(dateFromLine('5 décembre 2026', true)?.date).toBe('2026-12-05');
+  for (const text of ['Réunion 05/12/2026', '05/12/2026 budget', 'x05/12/2026', '0211212026']) {
+    expect(dateFromLine(text, true)).toBeNull();
+  }
+});
+
 test.each([
   ['0211212026', '02/12/2026', '2026-12-02'],
   ['Réunion 0711212026 équipe', 'Réunion 07/12/2026 équipe', '2026-12-07'],
@@ -27,19 +35,19 @@ test.each(['9911212026', '02112120267', '02/12/2026', '0201222026'])(
   source => expect(possibleDateFromLine(source)).toBeNull(),
 );
 
-test('only groups positioned elements at the top of the page', () => {
+test('groups positioned elements throughout the page, including dates below the header', () => {
   const stroke = (id, x, y) => ({
     type: 0, id, recognizeResult: {
       up_left_point_x: x, up_left_point_y: y, down_right_point_x: x + 10, down_right_point_y: y + 20,
     },
   });
   const lines = headerLines([stroke('a', 10, 10), stroke('b', 30, 12), stroke('c', 10, 300)], 1000);
-  expect(lines).toHaveLength(1);
+  expect(lines).toHaveLength(2);
   expect(lines[0].entries.map(entry => entry.element.id)).toEqual(['a', 'b']);
 });
 
-test('returns seven most recent dates with the nearest preceding title and page', () => {
-  const lines = Array.from({length: 9}, (_, page) => ({
+test('returns fifteen most recent dates with left text, nearest preceding title and page', () => {
+  const lines = Array.from({length: 19}, (_, page) => ({
     page, y: 30, text: `Meeting ${String(page + 1).padStart(2, '0')}/12/2026`,
   }));
   const titles = [
@@ -48,7 +56,90 @@ test('returns seven most recent dates with the nearest preceding title and page'
     {page: 8, y: 50, text: 'Below the date'},
   ];
   const result = recentDates(lines, titles);
-  expect(result).toHaveLength(7);
-  expect(result[0]).toEqual({page: 8, date: '2026-12-09', text: 'Meeting 09/12/2026', title: 'Second'});
-  expect(result[6].title).toBe('First');
+  expect(result).toHaveLength(15);
+  expect(result[0]).toEqual({page: 18, date: '2026-12-19', text: 'Meeting', title: 'Below the date'});
+  expect(result[14].title).toBe('First');
+});
+
+test('prefers isolated boxed dates and does not index text to the right of dates', () => {
+  expect(recentDates([
+    {page: 0, y: 1, text: 'Réunion équipe 05/12/2026 ignored'},
+    {page: 0, y: 600, text: 'Réunion équipe [05 / 12 / 2026]', boxed: true},
+    {page: 1, y: 800, text: 'Delivery 06/12/2026 notes'},
+  ], [])).toEqual([
+    {page: 1, date: '2026-12-06', text: 'Delivery', title: ''},
+    {page: 0, date: '2026-12-05', text: 'Réunion équipe', title: ''},
+  ]);
+});
+
+test('keeps distinct same-day events when only one date is boxed', () => {
+  expect(recentDates([
+    {page: 0, y: 1, text: 'Planning 05/12/2026'},
+    {page: 0, y: 500, text: 'Livraison 05/12/2026', boxed: true},
+  ], []).map(item => item.text)).toEqual(['Planning', 'Livraison']);
+});
+
+test('recognizes rectangular geometry but excludes open lines and ellipses', async () => {
+  const rectangle = {type: 700, geometry: {type: 'GEO_polygon', points: [
+    {x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540}, {x: 400, y: 500},
+  ]}};
+  const open = {...rectangle, geometry: {...rectangle.geometry, points: rectangle.geometry.points.slice(0, 3)}};
+  expect(await dateRectangles([rectangle, open], {width: 1000, height: 1000}))
+    .toEqual([{element: rectangle, box: {x1: 400, x2: 600, y1: 500, y2: 540}}]);
+});
+
+test('recognizes a closed handwritten date rectangle in native pen coordinates', async () => {
+  const pagePoints = [
+    {x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540}, {x: 400, y: 500},
+  ];
+  const stroke = {
+    type: 0, maxX: 1000, maxY: 1000,
+    recognizeResult: {
+      up_left_point_x: 400, up_left_point_y: 500, down_right_point_x: 600, down_right_point_y: 540,
+    },
+    stroke: {points: {
+      size: async () => pagePoints.length,
+      getRange: async () => pagePoints.map(point => ({x: point.y, y: 1000 - point.x})),
+    }},
+  };
+  expect(await dateRectangles([stroke], {width: 1000, height: 1000}))
+    .toEqual([{element: stroke, box: {x1: 400, x2: 600, y1: 500, y2: 540}}]);
+});
+
+function straighteningFixture() {
+  const rectangle = {element: {type: 0, numInPage: 7, layerNum: 2}, box: {x1: 400, x2: 600, y1: 500, y2: 540}};
+  const commApi = {
+    createElement: jest.fn(async () => ({success: true, result: {type: 700, uuid: 'geometry'}})),
+    modifyPageElements: jest.fn(async () => ({success: true, result: [7]})),
+    recycleElement: jest.fn(),
+  };
+  return {rectangle, commApi};
+}
+
+test('straightens only the existing border into native geometry on its original page and layer', async () => {
+  const {rectangle, commApi} = straighteningFixture();
+  await straightenDateRectangles([rectangle], 3, commApi, async () => {});
+  expect(commApi.modifyPageElements).toHaveBeenCalledWith([expect.objectContaining({
+    type: 700, numInPage: 7, layerNum: 2, pageNum: 3,
+    geometry: {
+      type: 'GEO_polygon', penColor: 0, penType: 10, penWidth: 100,
+      points: [{x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540}, {x: 400, y: 500}],
+    },
+  })], 3, 2);
+  expect(rectangle.element.type).toBe(0);
+  expect(commApi.recycleElement).toHaveBeenCalledWith('geometry');
+  await straightenDateRectangles([{...rectangle, element: {type: 700}}], 3, commApi, async () => {});
+  expect(commApi.createElement).toHaveBeenCalledTimes(1);
+});
+
+test('failed or cancelled straightening is reported and always releases the temporary geometry', async () => {
+  const {rectangle, commApi} = straighteningFixture();
+  commApi.modifyPageElements.mockResolvedValueOnce({success: true, result: []});
+  await expect(straightenDateRectangles([rectangle], 3, commApi, async () => {}))
+    .rejects.toThrow('did not confirm');
+  commApi.modifyPageElements.mockClear();
+  const checkCurrent = jest.fn().mockResolvedValueOnce().mockRejectedValueOnce(new Error('note changed'));
+  await expect(straightenDateRectangles([rectangle], 3, commApi, checkCurrent)).rejects.toThrow('note changed');
+  expect(commApi.modifyPageElements).not.toHaveBeenCalled();
+  expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
 });

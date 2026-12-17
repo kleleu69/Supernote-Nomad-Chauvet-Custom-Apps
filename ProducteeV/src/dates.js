@@ -1,4 +1,4 @@
-import {bboxFromRecognize} from './geometry';
+import {bboxFromRecognize, bboxOfPoints, emrToPixel, isSquarePath, replaceGeometries} from './geometry';
 
 const MONTHS = {
   january: 1, jan: 1, janvier: 1, fevrier: 2, february: 2, feb: 2, fevr: 2,
@@ -13,8 +13,8 @@ function normalized(text) {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
-export function dateFromLine(text) {
-  const source = normalized(text);
+export function dateFromLine(text, exact = false) {
+  const source = normalized(text).replace(/\s*([/.-])\s*/g, '$1').trim();
   const numeric = /(?:^|[^\d])(\d{1,4})[\/.-](\d{1,2})[\/.-](\d{2,4})(?!\d)/.exec(source);
   let day;
   let month;
@@ -39,6 +39,7 @@ export function dateFromLine(text) {
     month = MONTHS[match[2]];
     year = Number(match[3]);
   }
+  if (exact && (match.index !== 0 || !/^\d/.test(source) || match[0] !== source)) return null;
   if (!month || year < 1900 || year > 2100) return null;
   const parsed = new Date(Date.UTC(year, month - 1, day));
   if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null;
@@ -57,7 +58,7 @@ export function possibleDateFromLine(text) {
   return dateFromLine(corrected);
 }
 
-function bounds(element) {
+export function bounds(element) {
   if (element.type === 0) {
     const b = bboxFromRecognize(element.recognizeResult);
     if (b && b.x2 > b.x1 && b.y2 > b.y1) return b;
@@ -71,9 +72,9 @@ function bounds(element) {
   return null;
 }
 
-export function headerLines(elements, height) {
+export function headerLines(elements, height, fraction = 1) {
   const entries = elements.map(element => ({element, box: bounds(element)}))
-    .filter(({box}) => box && box.y1 >= 0 && box.y1 < height * 0.2)
+    .filter(({box}) => box && box.y1 >= 0 && box.y1 < height * fraction)
     .sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
   const lines = [];
   for (const entry of entries) {
@@ -91,12 +92,80 @@ export function headerLines(elements, height) {
 }
 
 export function recentDates(lines, titles) {
-  return lines.flatMap(line => {
-    const date = dateFromLine(line.text);
-    if (!date) return [];
+  const found = lines.flatMap(line => {
+    const matches = String(line.text).matchAll(
+      /\d{1,4}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}(?!\d)|\d{1,2}(?:st|nd|rd|th|er)?\s+[a-zÀ-ÿ]+\.?\s+\d{4}(?!\d)/gi,
+    );
     const previous = titles.filter(title => title.page < line.page ||
       (title.page === line.page && title.y <= line.y))
       .sort((a, b) => b.page - a.page || b.y - a.y)[0];
-    return [{...date, page: line.page, title: previous?.text || ''}];
-  }).sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 7);
+    const entries = [];
+    let start = 0;
+    for (const match of matches) {
+      if (match.index > 0 && /\d/.test(line.text[match.index - 1])) continue;
+      const date = dateFromLine(match[0]);
+      if (!date) continue;
+      const text = line.text.slice(start, match.index).replace(/[\s|[\]{}():;-]+$/g, '').trim();
+      entries.push({...date, text, page: line.page, title: previous?.text || '', boxed: !!line.boxed});
+      start = match.index + match[0].length;
+    }
+    return entries;
+  });
+  // Avoid the full-page duplicate without discarding distinct events on the same day.
+  const boxed = new Set(found.filter(item => item.boxed).map(item => `${item.page}:${item.date}`));
+  const boxedLabels = new Set(found.filter(item => item.boxed)
+    .map(item => JSON.stringify([item.page, item.date, item.text])));
+  const seen = new Set();
+  return found.filter(item => {
+    const key = JSON.stringify([item.page, item.date, item.text]);
+    if (!item.boxed && (boxedLabels.has(key) || (!item.text && boxed.has(`${item.page}:${item.date}`)))) return false;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map(({boxed: _boxed, ...item}) => item)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15);
+}
+
+export async function dateRectangles(elements, size) {
+  const rectangles = [];
+  for (const element of elements) {
+    let points;
+    if (element?.type === 700 && element.geometry?.type === 'GEO_polygon') {
+      const vertices = element.geometry.points;
+      points = Array.isArray(vertices) && vertices.length === 4 ? [...vertices, vertices[0]] : vertices;
+    } else if (element?.type === 0 && element.stroke?.points) {
+      const box = bounds(element);
+      if (!box || box.x2 - box.x1 < 1.4 * (box.y2 - box.y1) ||
+          box.y2 - box.y1 < 12 || box.y2 - box.y1 > size.height / 5) continue;
+      const accessor = element.stroke.points;
+      const count = await accessor.size();
+      if (!Number.isInteger(count) || count < 4) continue;
+      const raw = await accessor.getRange(0, count);
+      if (!Array.isArray(raw) || raw.length !== count) throw new Error('Could not read date rectangle points');
+      points = raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
+    }
+    if (!Array.isArray(points) || points.length < 4) continue;
+    const box = bboxOfPoints(points);
+    if (!box || box.x2 - box.x1 < 1.4 * (box.y2 - box.y1) ||
+        box.y2 - box.y1 < 12 || box.y2 - box.y1 > size.height / 5) continue;
+    const normalizedPoints = points.map(point => ({
+      x: 40 * (point.x - box.x1) / (box.x2 - box.x1),
+      y: 40 * (point.y - box.y1) / (box.y2 - box.y1),
+    }));
+    if (isSquarePath(normalizedPoints)) rectangles.push({element, box});
+  }
+  return rectangles;
+}
+
+export async function straightenDateRectangles(rectangles, page, commApi, checkCurrent) {
+  await replaceGeometries(rectangles.filter(({element}) => element.type === 0).map(({element, box}) => ({
+    element,
+    geometry: {
+        type: 'GEO_polygon', penColor: 0, penType: 10, penWidth: 100,
+        points: [
+          {x: box.x1, y: box.y1}, {x: box.x2, y: box.y1},
+          {x: box.x2, y: box.y2}, {x: box.x1, y: box.y2}, {x: box.x1, y: box.y1},
+        ],
+    },
+  })), page, commApi, checkCurrent);
 }

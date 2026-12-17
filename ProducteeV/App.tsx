@@ -1,13 +1,50 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, DeviceEventEmitter, NativeModules, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View} from 'react-native';
-import {PluginCommAPI, PluginManager} from 'sn-plugin-lib';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
+import {Alert, DeviceEventEmitter, Image, NativeModules, PixelRatio, Pressable, ScrollView, Share, StyleSheet, Text, View} from 'react-native';
+import {PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from './src/store';
 import {counts, noteName, openTasks} from './src/geometry';
 import {completeTrackedTask, formatTasksForShare} from './src/tasks';
-import {confirmPossibleDate, loadDigests, removeDateConfirmation, saveOcrCorrection} from './src/digestStore';
+import {loadDigests} from './src/digestStore';
 import {openNotePage} from './src/navigation';
+import {loadLastFeature, PanelView, saveLastFeature} from './src/preferences';
+import {assertActiveNote, getActiveNote, NoteContextChangedError} from './src/noteContext';
 
 const {BoxTodoNative} = NativeModules;
+
+type FloatingLauncherModule = {
+  canShow: () => boolean | Promise<boolean>;
+  requestPermission: () => void | Promise<void>;
+  show: () => void | boolean | Promise<void | boolean>;
+  hide: () => void | boolean | Promise<void | boolean>;
+  isEnabled?: () => boolean | Promise<boolean>;
+};
+
+const floatingLauncher: FloatingLauncherModule | undefined = NativeModules.FloatingLauncher;
+const physicalPixel = 1 / PixelRatio.get();
+const summaryLinkWidth = 22 * physicalPixel;
+type ActionIcons = {page: string; todo: string};
+const ActionIconsContext = createContext<ActionIcons | null>(null);
+const actionIconsModule: {getIcons: () => Promise<ActionIcons>} | undefined = NativeModules.ActionIcons;
+
+type Feature = Exclude<PanelView, 'home'>;
+const features: {key: Feature; title: string; description: string}[] = [
+  {
+    key: 'tasks', title: 'Tasks',
+    description: 'Draw a small square to the right of handwriting to create a To-Do due in seven days. Indexing tidies empty and ticked boxes into matching 48-pixel squares. Tick a tracked box to complete it. Use the page icon for its note, the To-Do app icon for To-Do, and ✓ to mark it done.',
+  },
+  {
+    key: 'references', title: 'References',
+    description: 'Write reference text followed by #, such as AA7892-5 #. Numbered markers such as Project specification #007 also work. Handwritten hash marks are straightened. Tap the page icon to open the source page.',
+  },
+  {
+    key: 'summary', title: 'Note overview',
+    description: 'A small offline extractive AI selects up to 30 lines from recognized English or French text and keeps an entry in the Supernote Digest app. OCR uses the language configured on your Supernote. Tap the page icon beside a line to return to its page.',
+  },
+  {
+    key: 'dates', title: 'Recent dates',
+    description: 'Draw a rectangle around a date. Recognized date-only boxes are straightened into real rectangles. Browse up to 15 dates, newest first, with the last preceding Supernote title, including titles on earlier pages. Tap the page icon for the source.',
+  },
+];
 
 type Task = {
   taskId: string;
@@ -20,25 +57,12 @@ type Task = {
 };
 
 type Digest = {
+  indexVersion?: number;
   updated: number;
-  references: {value: string; count: number; pages: {page: number; count: number}[]}[];
-  headings: {page: number; text: string}[];
-  extracts: {page: number; text: string}[];
-  pages?: {page: number; text: string; recognitionUnavailable?: boolean}[];
+  references: {value: string; count: number; pages: {page: number; count: number; text?: string; markerOnly?: boolean}[]}[];
   warnings?: {page: number; parts: string[]}[];
-  corrections?: {page: number; source: string; text: string}[];
-  summary?: {sentences: {page: number; text: string}[]; limited: boolean};
-  recentDates?: {date: string; text: string; page: number; title: string}[];
-  possibleDates?: {date: string; text: string; source: string; page: number; y: number}[];
-  confirmedDates?: {date: string; text: string; source: string; page: number; y: number}[];
-};
-
-type OcrEdit = {
-  path: string;
-  page: number;
-  source: string;
-  previous: string | null;
-  text: string;
+  summary?: {lines?: {page: number; text: string}[]; limited: boolean};
+  recentDates?: {date: string; title: string; page: number}[];
 };
 
 function fmt(ms: number): string {
@@ -48,53 +72,237 @@ function fmt(ms: number): string {
 
 function Btn({label, onPress}: {label: string; onPress: () => void}) {
   return (
-    <Pressable onPress={onPress} style={styles.btn}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={styles.btn}>
       <Text style={styles.btnText}>{label}</Text>
     </Pressable>
+  );
+}
+
+function IconButton({icon, label, onPress, compact = false, nativeIcon}: {
+  icon: string; label: string; onPress: () => void; compact?: boolean; nativeIcon?: keyof ActionIcons;
+}) {
+  const icons = useContext(ActionIconsContext);
+  const uri = nativeIcon && icons?.[nativeIcon];
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+      style={compact ? styles.compactPageLink : styles.iconAction}>
+      {uri ? <Image source={{uri}} resizeMode="contain" accessible={false}
+        style={compact ? styles.compactActionImage : styles.actionImage} /> : (
+        <Text allowFontScaling={!compact} style={compact ? styles.compactPageText : styles.pageText}>
+          {icon}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function PageLink({page, onPress, compact = false}: {page: number; onPress: () => void; compact?: boolean}) {
+  return <IconButton icon="▯" nativeIcon="page" label={`Open page ${page + 1}`} onPress={onPress} compact={compact} />;
+}
+
+type SummaryLine = {page: number; text: string};
+
+function SummaryRows({lines, onOpen}: {lines: SummaryLine[]; onOpen: (page: number) => void}) {
+  const [width, setWidth] = useState(0);
+  const [measured, setMeasured] = useState<Record<string, string[]>>({});
+  const textWidth = Math.max(0, width - summaryLinkWidth);
+  const candidates = lines.slice(0, 30);
+  const keys = candidates.map((line, i) => JSON.stringify([textWidth, i, line.page, line.text]));
+  const physicalLines = candidates.flatMap((line, i) =>
+    (measured[keys[i]] || []).map(text => ({page: line.page, text}))).slice(0, 30);
+
+  return (
+    <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      {textWidth > 0 ? (
+        <View style={[styles.measurement, {width: textWidth}]} accessible={false}
+          importantForAccessibility="no-hide-descendants">
+          {candidates.map((line, i) => (
+            <Text key={keys[i]} allowFontScaling={false} style={styles.summaryText}
+              onTextLayout={event => {
+                const parts = event.nativeEvent.lines.map(part => part.text);
+                setMeasured(previous => {
+                  const old = previous[keys[i]];
+                  if (old && old.length === parts.length && old.every((part, j) => part === parts[j])) {
+                    return previous;
+                  }
+                  return {...previous, [keys[i]]: parts};
+                });
+              }}>
+              {line.text}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      {physicalLines.map((line, i) => (
+        <View key={`summary-${i}`} style={styles.summaryRow}>
+          <Text allowFontScaling={false} numberOfLines={1} style={[styles.summaryText, styles.summaryVisibleText]}>{line.text}</Text>
+          <PageLink compact page={line.page} onPress={() => onOpen(line.page)} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function RecentDateRows({digest, onOpen}: {digest: Digest; onOpen: (page: number) => void}) {
+  const [height, setHeight] = useState(0);
+  const dates = digest.indexVersion !== undefined && digest.indexVersion >= 3 ? digest.recentDates?.slice()
+    .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15) : undefined;
+  const rowHeight = Math.min(48, Math.floor(height * PixelRatio.get() / 15) * physicalPixel);
+  return (
+    <View style={styles.dateContent}>
+      <Text style={styles.hint} numberOfLines={1}>Boxed dates · latest 15 · preceding headline · page icon for source</Text>
+      {!dates ? <Text style={styles.hint}>Refresh the index for boxed dates and headlines.</Text> : null}
+      {dates?.length === 0 ? <Text style={styles.hint}>No boxed dates found.</Text> : null}
+      <View style={styles.dateContent} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
+        {rowHeight > 0 && dates?.map((item, i) => (
+          <View key={`date-${item.page}-${i}`} testID={`recent-date-${i}`} style={[styles.dateRow, {height: rowHeight}]}>
+            <Text style={styles.dateValue} numberOfLines={1}>{item.date}</Text>
+            <Text style={styles.dateHeadline} numberOfLines={1} ellipsizeMode="tail">
+              {item.title || 'No preceding headline'}
+            </Text>
+            <PageLink page={item.page} onPress={() => onOpen(item.page)} />
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
 export default function App(): React.JSX.Element {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [summary, setSummary] = useState({open: 0, overdue: 0});
-  const [view, setView] = useState<'tasks' | 'references' | 'summary' | 'ocr' | 'dates'>('tasks');
+  const [view, setView] = useState<PanelView>('home');
+  const selectedView = useRef(false);
+  const refreshVersion = useRef(0);
   const [currentPath, setCurrentPath] = useState('');
   const [digest, setDigest] = useState<Digest | null>(null);
-  const [ocrEdit, setOcrEdit] = useState<OcrEdit | null>(null);
   const [indexProgress, setIndexProgress] = useState<{path: string; page: number; total: number} | null>(null);
   const [showIndexWarnings, setShowIndexWarnings] = useState(false);
+  const [floatingEnabled, setFloatingEnabled] = useState<boolean | null>(null);
+  const [floatingBusy, setFloatingBusy] = useState(false);
+  const [floatingStateLoading, setFloatingStateLoading] = useState(!!floatingLauncher?.isEnabled);
+  const [actionIcons, setActionIcons] = useState<ActionIcons | null>(null);
+  const close = useCallback(async () => {
+    if (await PluginManager.closePluginView() !== true) {
+      throw new Error('Could not fold the ProducteeV panel');
+    }
+    DeviceEventEmitter.emit('producteev_panel_visibility', false);
+  }, []);
+  const selectView = (next: PanelView) => {
+    selectedView.current = true;
+    setView(next);
+    saveLastFeature(next).catch(error => Alert.alert('ProducteeV', `Could not remember feature: ${String(error)}`));
+  };
+
+  useEffect(() => {
+    let active = true;
+    const loadIcons = async () => {
+      try {
+        if (!actionIconsModule) throw new Error('Native action icons are unavailable in this build.');
+        const icons = await actionIconsModule.getIcons();
+        if (!icons.page.startsWith('data:image/png;base64,') || !icons.todo.startsWith('data:image/png;base64,')) {
+          throw new Error('Supernote returned invalid action icons.');
+        }
+        if (active) setActionIcons(icons);
+      } catch (error) {
+        if (active) Alert.alert('ProducteeV', String(error));
+      }
+    };
+    loadIcons();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadLastFeature()
+      .then(saved => {
+        if (active && !selectedView.current) {
+          setView(saved);
+        }
+      })
+      .catch(error => {
+        if (active) {
+          Alert.alert('ProducteeV', `Could not restore feature: ${String(error)}`);
+        }
+      });
+    return () => { active = false; };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
     try {
+      const note = await getActiveNote();
+      if (version !== refreshVersion.current) return;
+      setCurrentPath(note?.path || '');
+      setDigest(null);
+      setTasks([]);
+      setSummary({open: 0, overdue: 0});
+      if (!note) return;
       const s = await loadState();
       const now = Date.now();
-      setTasks((openTasks(s) as Task[]).slice().sort((a, b) => a.due - b.due));
-      const c = counts(s, now);
-      setSummary({open: c.open, overdue: c.overdue});
-      const current: unknown = await PluginCommAPI.getCurrentFilePath();
-      if (!current || typeof current !== 'object' || !('success' in current) || current.success !== true ||
-          !('result' in current)) throw new Error('Cannot identify the current note');
-      const path = typeof current.result === 'string' ? current.result : '';
-      setCurrentPath(path);
+      const scoped = {...s, tasks: s.tasks.filter((task: Task) => task.path === note.path)};
       const digests = await loadDigests();
-      setDigest(path ? digests[path] || null : null);
+      await assertActiveNote(note);
+      if (version !== refreshVersion.current) return;
+      setTasks((openTasks(scoped) as Task[]).slice().sort((a, b) => a.due - b.due));
+      const c = counts(scoped, now);
+      setSummary({open: c.open, overdue: c.overdue});
+      setDigest(digests[note.path] || null);
     } catch (error) {
-      Alert.alert('ProducteeV', `Could not load tasks: ${String(error)}`);
+      if (version !== refreshVersion.current) return;
+      setCurrentPath('');
+      setTasks([]);
+      setDigest(null);
+      setSummary({open: 0, overdue: 0});
+      if (!(error instanceof NoteContextChangedError)) {
+        Alert.alert('ProducteeV', `Could not load tasks: ${String(error)}`);
+      }
     }
   }, []);
 
   useEffect(() => {
+    DeviceEventEmitter.emit('producteev_panel_visibility', true);
     refresh();
     const sub = DeviceEventEmitter.addListener('boxtodo_changed', refresh);
+    const contextSub = DeviceEventEmitter.addListener('producteev_active_note_changed', refresh);
     const progressSub = DeviceEventEmitter.addListener('producteev_index_progress', setIndexProgress);
-    return () => { sub.remove(); progressSub.remove(); };
+    return () => {
+      sub.remove();
+      contextSub.remove();
+      refreshVersion.current += 1;
+      progressSub.remove();
+      DeviceEventEmitter.emit('producteev_panel_visibility', false);
+    };
   }, [refresh]);
 
-  const close = () => PluginManager.closePluginView();
+  useEffect(() => {
+    let active = true;
+    const readEnabled = async () => {
+      try {
+        if (floatingLauncher?.isEnabled) {
+          const enabled = await floatingLauncher.isEnabled();
+          if (active) {
+            setFloatingEnabled(enabled);
+          }
+        }
+      } catch (error) {
+        if (active) {
+          Alert.alert('ProducteeV', `Could not read floating icon state: ${String(error)}`);
+        }
+      } finally {
+        if (active) {
+          setFloatingStateLoading(false);
+        }
+      }
+    };
+    readEnabled();
+    return () => { active = false; };
+  }, []);
+
   const navigateToNotePage = async (path: string, page0: number) => {
     try {
       await openNotePage(path, page0);
-      close();
+      await close();
     } catch (error) {
       Alert.alert('ProducteeV', `Could not open note: ${String(error)}`);
     }
@@ -103,16 +311,22 @@ export default function App(): React.JSX.Element {
   const openTodo = async (t: Task) => {
     try {
       await BoxTodoNative.openTodo(t.taskId);
-      close();
+      await close();
     } catch (error) {
       Alert.alert('ProducteeV', `Could not open To-Do: ${String(error)}`);
     }
   };
   const done = async (t: Task) => {
     try {
+      const note = await getActiveNote();
+      if (!note || note.path !== t.path) throw new NoteContextChangedError();
       await completeTrackedTask(t.taskId, BoxTodoNative.completeTask, updateState);
       await refresh();
     } catch (error) {
+      if (error instanceof NoteContextChangedError) {
+        await refresh();
+        return;
+      }
       Alert.alert('ProducteeV', `Could not complete task: ${String(error)}`);
     }
   };
@@ -136,244 +350,225 @@ export default function App(): React.JSX.Element {
       Alert.alert('ProducteeV', `Could not export tasks: ${String(error)}`);
     }
   };
-  const saveOcr = async () => {
-    if (!ocrEdit) return;
+  const setFloating = async (enabled: boolean) => {
+    if (!floatingLauncher || typeof floatingLauncher.canShow !== 'function' ||
+        typeof floatingLauncher.requestPermission !== 'function' ||
+        typeof floatingLauncher.show !== 'function' || typeof floatingLauncher.hide !== 'function') {
+      Alert.alert('Floating icon unavailable', 'The floating launcher is not available in this build.');
+      return;
+    }
+    if (floatingBusy) {
+      return;
+    }
+    setFloatingBusy(true);
     try {
-      if (currentPath !== ocrEdit.path) throw new Error('The active note changed.');
-      await saveOcrCorrection(ocrEdit.path, ocrEdit.page, ocrEdit.source, ocrEdit.previous, ocrEdit.text);
-      setOcrEdit(null);
-      await refresh();
+      if (enabled && !await floatingLauncher.canShow()) {
+        await floatingLauncher.requestPermission();
+        Alert.alert('Overlay permission', 'Allow the host app to display over other apps. Then return to the note, open the ProducteeV toolbar, and select Floating icon again.');
+        return;
+      }
+      const result = await (enabled ? floatingLauncher.show() : floatingLauncher.hide());
+      if (result === false) {
+        throw new Error('The launcher could not change its state.');
+      }
+      setFloatingEnabled(enabled);
     } catch (error) {
-      Alert.alert('ProducteeV', `Could not save OCR correction: ${String(error)}`);
+      Alert.alert('ProducteeV', `Could not change floating icon: ${String(error)}`);
+    } finally {
+      setFloatingBusy(false);
     }
   };
-  const confirmDate = async (item: {page: number; y: number; source: string; text: string}) => {
-    try {
-      await confirmPossibleDate(currentPath, item.page, item.y, item.source, item.text);
-      await refresh();
-    } catch (error) {
-      Alert.alert('ProducteeV', `Could not confirm date: ${String(error)}`);
+  const toggleFloating = () => {
+    if (floatingBusy || floatingStateLoading) {
+      return;
     }
-  };
-  const undoDate = async (item: {page: number; y: number; source: string; text: string}) => {
-    try {
-      await removeDateConfirmation(currentPath, item.page, item.y, item.source, item.text);
-      await refresh();
-    } catch (error) {
-      Alert.alert('ProducteeV', `Could not remove confirmation: ${String(error)}`);
+    if (floatingEnabled === null) {
+      Alert.alert('Floating icon', 'Choose whether to show the floating icon.', [
+        {text: 'Cancel', style: 'cancel'},
+        {text: 'Hide', onPress: () => setFloating(false)},
+        {text: 'Show', onPress: () => setFloating(true)},
+      ]);
+    } else {
+      setFloating(!floatingEnabled);
     }
   };
 
   const now = Date.now();
   return (
+    <ActionIconsContext.Provider value={actionIcons}>
     <View style={styles.root}>
       <View style={styles.header}>
-        <Text style={styles.title}>☐ ProducteeV</Text>
-        <Btn label="Close" onPress={close} />
+        <Text style={styles.title}>ProducteeV</Text>
+        {floatingEnabled !== true ? (
+          <IconButton icon="−" label="Fold ProducteeV"
+            onPress={() => { close().catch(error => Alert.alert('ProducteeV', String(error))); }} />
+        ) : null}
       </View>
       <Text style={styles.sub}>
         {summary.open} task(s) ongoing{summary.overdue ? ` · ${summary.overdue} overdue` : ''}
       </Text>
-      <Text style={styles.hint}>
-        Draw a small empty square (≤ 1 cm) to the right of a line of handwriting to turn it into a To-Do due in 7 days.
-        Tick the square to complete it.
-      </Text>
-      <View style={styles.actions}>
-        <Btn label="Share tasks" onPress={share} />
-        <Btn label="Export tasks" onPress={exportTasks} />
-      </View>
-      <View style={styles.actions}>
-        <Btn label="Tasks" onPress={() => setView('tasks')} />
-        <Btn label="References" onPress={() => setView('references')} />
-        <Btn label="Note overview" onPress={() => setView('summary')} />
-        <Btn label="Review OCR" onPress={() => setView('ocr')} />
-        <Btn label="Recent dates" onPress={() => setView('dates')} />
-      </View>
-      <ScrollView style={styles.list}>
-        {view !== 'tasks' ? (
-          <View>
-            <Text style={styles.rowTitle}>{currentPath ? noteName(currentPath) : 'No current note'}</Text>
-            <Text style={styles.hint}>
-              {digest ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
-              {' '}OCR may miss text. Open ProducteeV from the note to return here.
-            </Text>
-            {indexProgress?.path === currentPath ? (
-              <Text style={styles.hint}>Indexing: {indexProgress.page} / {indexProgress.total} pages.</Text>
-            ) : null}
-            {digest?.warnings?.length ? (
-              <View>
+      <View style={styles.body}>
+        <ScrollView style={styles.list} scrollEnabled={view !== 'dates'}
+          contentContainerStyle={view === 'dates' ? styles.dateContent : undefined}>
+          {view === 'home' ? (
+            <View>
+              <Text style={styles.rowTitle}>Main menu</Text>
+              <Text style={styles.hint}>Choose a feature below or use the right-hand menu. Your last feature is remembered.</Text>
+              {features.map(feature => (
+                <Pressable key={feature.key} accessibilityRole="button" accessibilityLabel={`Open ${feature.title}`}
+                  style={styles.featureCard} onPress={() => selectView(feature.key)}>
+                  <Text style={styles.rowTitle}>{feature.title}</Text>
+                  <Text style={styles.hint}>{feature.description}</Text>
+                </Pressable>
+              ))}
+              <View style={styles.featureCard}>
+                <Text style={styles.rowTitle}>Floating icon</Text>
                 <Text style={styles.hint}>
-                  Incomplete index: Supernote could not read some content on {digest.warnings.length} page(s). Results may be missing.
+                  Use the Floating icon option on the right to show or hide the square shortcut at the bottom-right of Notes.
+                  Tap the shortcut to unfold or fold ProducteeV. Your choice is saved.
+                  When hidden, open ProducteeV from the Notes toolbar and use the − icon to fold it.
                 </Text>
-                <Btn label={showIndexWarnings ? 'Hide incomplete pages' : 'Show incomplete pages'}
-                  onPress={() => setShowIndexWarnings(!showIndexWarnings)} />
-                {showIndexWarnings && digest.warnings.map(warning => (
-                  <Text key={warning.page} style={styles.hint}>
-                    Page {warning.page + 1}: {warning.parts.join(', ')}.
-                  </Text>
-                ))}
               </View>
-            ) : null}
-            {currentPath ? (
-              <Btn label="Refresh index" onPress={() => DeviceEventEmitter.emit('producteev_refresh_digest', currentPath)} />
-            ) : null}
-            {view === 'references' && digest ? digest.references.map(reference => (
-              <View key={reference.value} style={styles.row}>
-                <Text style={styles.rowTitle}>{reference.value} · {reference.count} occurrence(s)</Text>
-                <View style={styles.actions}>
-                  {reference.pages.map(item => (
-                    <Btn key={item.page} label={`Page ${item.page + 1} (${item.count})`}
-                      onPress={() => navigateToNotePage(currentPath, item.page)} />
+            </View>
+          ) : view === 'tasks' ? (
+            <>
+              <Text style={styles.hint}>
+                Draw a small empty square (≤ 1 cm) to the right of a line of handwriting to turn it into a To-Do due in 7 days.
+                Tick the square to complete it.
+              </Text>
+              <View style={styles.actions}>
+                <Btn label="Share tasks" onPress={share} />
+                <Btn label="Export tasks" onPress={exportTasks} />
+              </View>
+              {tasks.length === 0 ? <Text style={styles.empty}>No open box tasks.</Text> : null}
+              {tasks.map(t => (
+                <View key={t.taskId} style={styles.row}>
+                  <View style={styles.rowContent}>
+                    <Text style={styles.rowTitle}>{t.due < now ? 'Overdue: ' : ''}{t.title}</Text>
+                    <Text style={styles.rowMeta}>{noteName(t.path)} · page {t.page0 + 1} · due {fmt(t.due)}</Text>
+                  </View>
+                  <View style={styles.rowActions}>
+                    <PageLink page={t.page0} onPress={() => openNote(t)} />
+                    <IconButton icon="☑" nativeIcon="todo" label={`Open To-Do: ${t.title}`} onPress={() => openTodo(t)} />
+                    <IconButton icon="✓" label={`Mark done: ${t.title}`} onPress={() => done(t)} />
+                  </View>
+                </View>
+              ))}
+            </>
+          ) : (
+            <View style={view === 'dates' ? styles.dateContent : undefined}>
+              <Text style={styles.rowTitle} numberOfLines={view === 'dates' ? 1 : undefined}>
+                {currentPath ? noteName(currentPath) : 'No current note'}
+              </Text>
+              <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
+                {digest ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
+                {view === 'dates' ? ' OCR may miss dates.' : ' OCR may miss text. Open ProducteeV from the note to return here.'}
+              </Text>
+              {indexProgress?.path === currentPath ? (
+                <Text style={styles.hint}>Indexing: {indexProgress.page} / {indexProgress.total} pages.</Text>
+              ) : null}
+              {digest?.warnings?.length ? (
+                <View>
+                  <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
+                    Incomplete index: Supernote could not read some content on {digest.warnings.length} page(s). Results may be missing.
+                  </Text>
+                  {view !== 'dates' ? <Btn label={showIndexWarnings ? 'Hide incomplete pages' : 'Show incomplete pages'}
+                    onPress={() => setShowIndexWarnings(!showIndexWarnings)} /> : null}
+                  {view !== 'dates' && showIndexWarnings && digest.warnings.map(warning => (
+                    <View key={warning.page} style={styles.row}>
+                      <Text style={[styles.hint, styles.rowContent]}>Page {warning.page + 1}: {warning.parts.join(', ')}.</Text>
+                      <PageLink page={warning.page} onPress={() => navigateToNotePage(currentPath, warning.page)} />
+                    </View>
                   ))}
                 </View>
-              </View>
-            )) : null}
-            {view === 'summary' && digest ? (
-              <View>
-                <Text style={styles.hint}>Offline extractive summary: selected OCR passages, not AI-written or grouped by title.</Text>
-                {!digest.summary ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
-                {digest.summary?.limited ? <Text style={styles.hint}>Summary limited to the first 2,000 passages.</Text> : null}
-                {digest.summary?.sentences.map((sentence, i) => (
-                  <View key={`summary-${i}`} style={styles.row}>
-                    <Text style={styles.rowMeta}>{sentence.text}</Text>
-                    <Btn label={`Page ${sentence.page + 1}`} onPress={() => navigateToNotePage(currentPath, sentence.page)} />
-                  </View>
-                ))}
-                <Text style={styles.hint}>First-style titles and page excerpts:</Text>
-                {digest.headings.map((heading, i) => (
-                  <View key={`heading-${i}`} style={styles.row}>
-                    <Text style={styles.rowTitle}>{heading.text}</Text>
-                    <Btn label={`Page ${heading.page + 1}`} onPress={() => navigateToNotePage(currentPath, heading.page)} />
-                  </View>
-                ))}
-                {digest.extracts.map(extract => (
-                  <View key={`extract-${extract.page}`} style={styles.row}>
-                    <Text style={styles.rowMeta}>{extract.text}</Text>
-                    <Btn label={`Page ${extract.page + 1}`} onPress={() => navigateToNotePage(currentPath, extract.page)} />
-                  </View>
-                ))}
-              </View>
-            ) : null}
-            {view === 'dates' && digest ? (
-              <View>
-                <Text style={styles.hint}>Dates with a year in the top 20% of pages, newest first. Check OCR results.</Text>
-                {!digest.recentDates ? <Text style={styles.hint}>Refresh the index to find dates.</Text> : null}
-                {digest.recentDates?.length === 0 ? <Text style={styles.hint}>No dated page headers found.</Text> : null}
-                {digest.recentDates?.map((item, i) => (
-                  <View key={`date-${item.page}-${i}`} style={styles.row}>
-                    <Text style={styles.rowTitle}>{item.date}{item.title ? ` · ${item.title}` : ''}</Text>
-                    <Text style={styles.rowMeta}>{item.text}</Text>
-                    <Btn label={`Page ${item.page + 1}`} onPress={() => navigateToNotePage(currentPath, item.page)} />
-                  </View>
-                ))}
-                {digest.possibleDates?.length ? (
-                  <Text style={styles.hint}>Possible dates: check the page before confirming. Numbers may not be dates.</Text>
-                ) : null}
-                {digest.possibleDates?.map((item, i) => (
-                  <View key={`possible-date-${item.page}-${i}`} style={styles.row}>
-                    <Text style={styles.rowTitle}>Possible {item.date} · Page {item.page + 1}</Text>
-                    <Text style={styles.rowMeta}>OCR: {item.source}{'\n'}Suggestion: {item.text}</Text>
-                    <Btn label={`View page ${item.page + 1}`} onPress={() => navigateToNotePage(currentPath, item.page)} />
-                    <Btn label="Confirm this date" onPress={() => confirmDate(item)} />
-                  </View>
-                ))}
-                {digest.confirmedDates?.map((item, i) => (
-                  <View key={`confirmed-date-${item.page}-${i}`} style={styles.row}>
-                    <Text style={styles.rowMeta}>Confirmed {item.date} · Page {item.page + 1} · OCR: {item.source}</Text>
-                    <Btn label="Undo date confirmation" onPress={() => undoDate(item)} />
-                  </View>
-                ))}
-              </View>
-            ) : null}
-            {view === 'ocr' && digest ? (
-              <View>
-                <Text style={styles.hint}>Corrections affect ProducteeV references and overview only, not dates, the original note or Supernote OCR. OCR text is stored on the device.</Text>
-                {!digest.pages ? <Text style={styles.hint}>Refresh the index to review OCR.</Text> : null}
-                {digest.corrections?.filter(correction => !digest.pages?.some(page => page.page === correction.page)).map(correction => (
-                  <Text key={`missing-${correction.page}`} style={styles.hint}>
-                    A saved correction for page {correction.page + 1} is retained but its page is missing.
-                  </Text>
-                ))}
-                {digest.pages?.map(page => {
-                  const correction = digest.corrections?.find(item => item.page === page.page);
-                  const conflict = correction && correction.source !== page.text;
-                  const editing = ocrEdit && ocrEdit.path === currentPath && ocrEdit.page === page.page;
-                  return (
-                    <View key={`ocr-${page.page}`} style={styles.row}>
-                      <Text style={styles.rowTitle}>Page {page.page + 1}</Text>
-                      {page.recognitionUnavailable ? <Text style={styles.hint}>Handwriting recognition failed on this page; you can add its text manually.</Text> : null}
-                      {conflict ? <Text style={styles.hint}>OCR changed; the saved correction is retained but not applied. Review before saving.</Text> : null}
-                      {editing && ocrEdit ? (
-                        <>
-                          <Text style={styles.hint}>Current recognized text: {page.text || '(empty)'}</Text>
-                          <TextInput
-                            multiline
-                            value={ocrEdit.text}
-                            onChangeText={text => setOcrEdit({...ocrEdit, text})}
-                            style={styles.ocrInput}
-                            accessibilityLabel={`OCR correction page ${page.page + 1}`}
-                          />
-                          <View style={styles.actions}>
-                            <Btn label="Save correction" onPress={saveOcr} />
-                            <Btn label="Cancel" onPress={() => setOcrEdit(null)} />
-                          </View>
-                        </>
-                      ) : (
-                        <>
-                          <Text style={styles.rowMeta}>{correction && !conflict ? correction.text : page.text || '(empty)'}</Text>
-                          <Btn label="Review page" onPress={() => setOcrEdit({
-                            path: currentPath, page: page.page, source: page.text,
-                            previous: correction ? JSON.stringify(correction) : null,
-                            text: correction ? correction.text : page.text,
-                          })} />
-                        </>
-                      )}
+              ) : null}
+              {currentPath ? (
+                <Btn label="Refresh index" onPress={() => DeviceEventEmitter.emit('producteev_refresh_digest', currentPath)} />
+              ) : null}
+              {view === 'references' ? (
+                <Text style={styles.hint}>
+                  Write text followed by #, for example: AA7892-5 #. Numbered markers such as #007 also work.
+                  {digest?.references.length === 0 ? ' No references found yet.' : ''}
+                </Text>
+              ) : null}
+              {view === 'references' && digest ? digest.references.map(reference => (
+                <View key={reference.value}>
+                  <Text style={styles.rowTitle}>{reference.pages.every(item => item.markerOnly) ? reference.value : `#${reference.value}`} · {reference.count} occurrence(s)</Text>
+                  {reference.pages.map((item, i) => (
+                    <View key={`${item.page}-${i}`} style={styles.row}>
+                      <Text style={[styles.rowMeta, styles.rowContent]}>{item.markerOnly
+                        ? `${item.text} #` : `${item.text ? `${item.text} ` : ''}#${reference.value}`}</Text>
+                      <PageLink page={item.page} onPress={() => navigateToNotePage(currentPath, item.page)} />
                     </View>
-                  );
-                })}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-        {view === 'tasks' ? (
-          <>
-        {tasks.length === 0 ? <Text style={styles.empty}>No open box tasks.</Text> : null}
-        {tasks.map(t => (
-          <View key={t.taskId} style={styles.row}>
-            <Text style={styles.rowTitle}>
-              {t.due < now ? '⚠ ' : '☐ '}
-              {t.title}
-            </Text>
-            <Text style={styles.rowMeta}>
-              {noteName(t.path)} · page {t.page0 + 1} · due {fmt(t.due)}
-            </Text>
-            <View style={styles.actions}>
-              <Btn label="Open note" onPress={() => openNote(t)} />
-              <Btn label="Open To-Do" onPress={() => openTodo(t)} />
-              <Btn label="Mark done" onPress={() => done(t)} />
+                  ))}
+                </View>
+              )) : null}
+              {view === 'summary' && digest ? (
+                <View>
+                  <Text style={styles.hint}>
+                    Lightweight local extractive AI selects passages; it is not cloud generative AI.
+                    English and French summaries are supported. Recognition uses Supernote's configured language;
+                    configure it on your Nomad.
+                  </Text>
+                  {!digest.summary?.lines ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
+                  {digest.summary?.limited ? <Text style={styles.hint}>Summary limited to the first 2,000 passages.</Text> : null}
+                  {digest.summary?.lines ? (
+                    <SummaryRows lines={digest.summary.lines} onOpen={page => navigateToNotePage(currentPath, page)} />
+                  ) : null}
+                </View>
+              ) : null}
+              {view === 'dates' && digest ? (
+                <RecentDateRows digest={digest} onOpen={page => navigateToNotePage(currentPath, page)} />
+              ) : null}
             </View>
-          </View>
-        ))}
-          </>
-        ) : null}
-      </ScrollView>
+          )}
+        </ScrollView>
+        <View style={styles.sidebar}>
+          <Btn label="Main menu" onPress={() => selectView('home')} />
+          <Btn label="Tasks" onPress={() => selectView('tasks')} />
+          <Btn label="References" onPress={() => selectView('references')} />
+          <Btn label="Note overview" onPress={() => selectView('summary')} />
+          <Btn label="Recent dates" onPress={() => selectView('dates')} />
+          <Btn label={`Floating icon${floatingEnabled === null ? '' : floatingEnabled ? ': On' : ': Off'}`}
+            onPress={toggleFloating} />
+        </View>
+      </View>
     </View>
+    </ActionIconsContext.Provider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {flex: 1, backgroundColor: '#fff', padding: 16},
+  root: {flex: 1, backgroundColor: '#fff', padding: 12},
   header: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  title: {fontSize: 28, fontWeight: 'bold', color: '#000'},
-  sub: {fontSize: 20, color: '#000', marginTop: 6},
-  hint: {fontSize: 16, color: '#000', marginTop: 6, marginBottom: 6},
+  title: {fontSize: 24, fontWeight: 'bold', color: '#000'},
+  sub: {fontSize: 18, color: '#000', marginBottom: 8},
+  body: {flex: 1, flexDirection: 'row'},
   list: {flex: 1},
+  dateContent: {flex: 1, minHeight: 0},
+  dateRow: {flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: '#000', overflow: 'hidden'},
+  dateValue: {fontSize: 16, color: '#000', width: 102},
+  dateHeadline: {fontSize: 18, color: '#000', flex: 1, minWidth: 0, marginHorizontal: 8},
+  sidebar: {width: 130, borderLeftWidth: 1, borderColor: '#000', paddingLeft: 8},
+  hint: {fontSize: 16, color: '#000', marginVertical: 6},
+  featureCard: {borderTopWidth: 1, borderColor: '#000', paddingVertical: 10, paddingRight: 8},
   empty: {fontSize: 18, color: '#000', marginTop: 16},
-  row: {borderTopWidth: 2, borderColor: '#000', paddingVertical: 8},
+  row: {borderTopWidth: 1, borderColor: '#000', paddingVertical: 8, flexDirection: 'row', alignItems: 'center'},
+  rowContent: {flex: 1, minWidth: 0},
+  rowActions: {flexDirection: 'row', alignItems: 'center', marginLeft: 4},
   rowTitle: {fontSize: 20, color: '#000'},
   rowMeta: {fontSize: 16, color: '#000', marginTop: 3},
-  ocrInput: {borderWidth: 2, borderColor: '#000', color: '#000', fontSize: 16, minHeight: 120, textAlignVertical: 'top'},
-  actions: {flexDirection: 'row', flexWrap: 'wrap', marginTop: 6, marginBottom: 6},
-  btn: {borderWidth: 2, borderColor: '#000', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8, marginBottom: 4},
-  btnText: {fontSize: 17, color: '#000'},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', marginVertical: 6},
+  btn: {borderWidth: 1, borderColor: '#000', paddingHorizontal: 8, paddingVertical: 6, marginRight: 4, marginBottom: 4, backgroundColor: '#fff'},
+  btnText: {fontSize: 16, color: '#000'},
+  iconAction: {width: 32, minHeight: 32, justifyContent: 'center', alignItems: 'center', marginLeft: 4},
+  pageText: {fontSize: 21, color: '#000', includeFontPadding: false},
+  actionImage: {width: 22, height: 22},
+  compactActionImage: {width: 10 * physicalPixel, height: 10 * physicalPixel},
+  measurement: {position: 'absolute', left: -10000, top: 0},
+  summaryRow: {height: 11 * physicalPixel, flexDirection: 'row', alignItems: 'center'},
+  summaryText: {fontSize: 10 * physicalPixel, lineHeight: 11 * physicalPixel, includeFontPadding: false, color: '#000'},
+  summaryVisibleText: {flex: 1},
+  compactPageLink: {width: summaryLinkWidth, alignItems: 'center', justifyContent: 'center', height: 11 * physicalPixel},
+  compactPageText: {fontSize: 10 * physicalPixel, lineHeight: 11 * physicalPixel, includeFontPadding: false, color: '#000'},
 });

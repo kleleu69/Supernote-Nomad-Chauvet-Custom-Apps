@@ -191,8 +191,8 @@ android {
         applicationId "com.boxtodo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 23
+        versionName "1.4.1"
     }
     signingConfigs {
         debug {
@@ -217,6 +217,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
