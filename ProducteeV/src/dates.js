@@ -1,4 +1,4 @@
-import {bboxFromRecognize, bboxOfPoints, emrToPixel, isSquarePath, replaceGeometries} from './geometry';
+import {bboxFromRecognize, bboxOfPoints, isSquarePath, readStrokePoints, replaceGeometries} from './geometry';
 
 const MONTHS = {
   january: 1, jan: 1, janvier: 1, fevrier: 2, february: 2, feb: 2, fevr: 2,
@@ -126,7 +126,7 @@ export function recentDates(lines, titles) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15);
 }
 
-export async function dateRectangles(elements, size) {
+export async function dateRectangles(elements, size, onUnavailable) {
   const rectangles = [];
   for (const element of elements) {
     let points;
@@ -137,12 +137,7 @@ export async function dateRectangles(elements, size) {
       const box = bounds(element);
       if (!box || box.x2 - box.x1 < 1.4 * (box.y2 - box.y1) ||
           box.y2 - box.y1 < 12 || box.y2 - box.y1 > size.height / 5) continue;
-      const accessor = element.stroke.points;
-      const count = await accessor.size();
-      if (!Number.isInteger(count) || count < 4) continue;
-      const raw = await accessor.getRange(0, count);
-      if (!Array.isArray(raw) || raw.length !== count) throw new Error('Could not read date rectangle points');
-      points = raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
+      points = await readStrokePoints(element, size, onUnavailable);
     }
     if (!Array.isArray(points) || points.length < 4) continue;
     const box = bboxOfPoints(points);

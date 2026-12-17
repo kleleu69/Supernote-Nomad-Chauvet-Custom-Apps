@@ -52,13 +52,14 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.1** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.2** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and the overview belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
 the panel or after 15 seconds without pen activity, at most once per five
-minutes after a successful automatic index. An interrupted or failed index is
-not subject to that five-minute delay.
+minutes after a successful automatic index. Pen/context interruptions can retry.
+Fatal failures do not automatically repeat against the same note revision;
+editing the note or choosing **Refresh index** permits another attempt.
 It saves the active note before reading and discards a scan if pen activity,
 the active note, or the on-disk revision changes during indexing.
 Unchanged, successfully indexed notes reuse their persisted index without any
@@ -67,6 +68,10 @@ only once; date OCR is limited to isolated box contents rather than recognizing
 every header again. Changes to a note trigger a new scan; **Refresh index**
 always bypasses the cache (also use it after changing recognition language).
 Progress updates after every page, and pen activity cancels further recognition.
+Strokes without readable sample points are left untouched and reported in the
+incomplete-page warnings, rather than aborting the entire note. Later pages are
+still indexed. Completed indexes with warnings are cached too; use **Refresh
+index** to retry recognition or detection for an unchanged note.
 
 The right-hand sidebar keeps Tasks, References, Note overview and Recent dates
 available from every feature. Task actions and source-page links sit on the

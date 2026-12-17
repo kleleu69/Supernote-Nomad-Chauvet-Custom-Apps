@@ -1,4 +1,4 @@
-# ProducteeV 1.4.1 - InkHub submission
+# ProducteeV 1.4.2 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.1
-- **Build:** 23, Release
+- **Version:** 1.4.2
+- **Build:** 25, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.1.snplg`
+- **Plugin package:** `ProducteeV-1.4.2.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -47,6 +47,14 @@ shortcut at the bottom right folds and unfolds the panel, and ProducteeV
 remembers the last feature you opened. Unchanged notes reuse their saved index.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.2
+
+- Unreadable symbol/date-border point data produces a page warning, not a
+  fatal failure that restarts indexing from the beginning. The ink is preserved.
+- Completed indexes with warnings are reused for unchanged notes.
+- Fatal failures do not auto-retry the same revision; edit the note or use
+  Refresh index to try again.
 
 ### What's new in 1.4.1
 
@@ -119,7 +127,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.1.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.2.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

@@ -191,8 +191,8 @@ android {
         applicationId "com.boxtodo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 23
-        versionName "1.4.1"
+        versionCode 25
+        versionName "1.4.2"
     }
     signingConfigs {
         debug {

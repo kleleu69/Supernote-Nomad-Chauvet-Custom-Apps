@@ -50,6 +50,20 @@ test('four crossing strokes become a clean hash and remain detectable without fu
   expect(second.hashes[0].changes).toEqual([]);
 });
 
+test.each([-1, 4])('unreadable stroke points (%s) preserve the ink and do not prevent other symbol detections', async count => {
+  const broken = ink(175, path([[700, 700], [740, 700], [740, 740], [700, 740], [700, 700]]));
+  broken.stroke.points.size = async () => count;
+  broken.stroke.points.getRange = jest.fn(async () => []);
+  const warning = jest.fn();
+  const symbols = await pageSymbols([...hash(), label(650, 720), broken], size, new Set(), warning);
+  expect(symbols.hashes).toHaveLength(1);
+  expect(symbols.squares).toEqual([]);
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('stroke 175'));
+  expect(broken.type).toBe(0);
+  expect(broken.geometry).toBeUndefined();
+  if (count < 0) expect(broken.stroke.points.getRange).not.toHaveBeenCalled();
+});
+
 test('does not turn a four-stroke rectangle, linked writing or a title into a hash', async () => {
   const edges = [
     ink(1, path([[500, 400], [500, 480]])), ink(2, path([[580, 400], [580, 480]])),

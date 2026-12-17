@@ -189,7 +189,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
   };
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols) {
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (onProgress) onProgress(0, count);
@@ -219,6 +219,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       }
       const warn = part => {
         if (!issues.has(page)) issues.set(page, new Set());
+        if (!issues.get(page).has(part) && onWarning) onWarning(page, part);
         issues.get(page).add(part);
       };
       const recognitionCache = new Map();
@@ -243,9 +244,9 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         if (typeof text !== 'string') throw new Error(`Invalid recognition result on page ${page + 1}`);
         return text;
       };
-      const rectangles = size ? await dateRectangles(elements, size) : [];
+      const rectangles = size ? await dateRectangles(elements, size, message => warn(`date borders: ${message}`)) : [];
       const protectedNums = new Set(titles.flatMap(title => title?.controlTrailNums || []));
-      const symbols = size ? await pageSymbols(elements, size, protectedNums) : {hashes: [], squares: []};
+      const symbols = size ? await pageSymbols(elements, size, protectedNums, message => warn(`symbols: ${message}`)) : {hashes: [], squares: []};
       const outlines = new Set(rectangles.map(rectangle => rectangle.element));
       const hashParts = new Set(symbols.hashes.flatMap(hash => hash.elements));
       const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
@@ -349,7 +350,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   });
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}) {
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning) {
   const version = activityVersion();
   const currentPath = async () => {
     await assertScope();
@@ -368,7 +369,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
     }
   };
   const reusable = !force && previous?.indexVersion === 4 && previous.revision === revision &&
-    Array.isArray(previous.pages) && !previous.warnings?.length;
+    Array.isArray(previous.pages);
   const digest = reusable ? previous :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
       // Save each targeted shape edit before continuing to read the note file.
@@ -399,7 +400,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
         await checkCurrent();
         await onTaskSquares(page, symbols.squares);
       }
-    });
+    }, onWarning);
   if (version !== activityVersion() || await currentPath() !== path ||
       revision !== await native.noteRevision(path) || version !== activityVersion()) {
     throw new Error('The note changed while indexing; try again');

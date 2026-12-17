@@ -1,4 +1,4 @@
-import {bboxFromRecognize, bboxOfPoints, checkMarkInBox, emrToPixel, isBoxSized, isSquareGeometry, isSquarePath} from './geometry';
+import {bboxFromRecognize, bboxOfPoints, checkMarkInBox, isBoxSized, isSquareGeometry, isSquarePath, readStrokePoints} from './geometry';
 
 export const TASK_SQUARE_SIZE = 48;
 
@@ -82,7 +82,7 @@ function tickPoints(element, points) {
   return [];
 }
 
-export async function pageSymbols(elements, size, protectedNums = new Set()) {
+export async function pageSymbols(elements, size, protectedNums = new Set(), onUnavailable) {
   const writing = elements.filter(element => element && [0, 500].includes(element.type))
     .map(element => ({element, box: symbolBounds(element)})).filter(entry => entry.box);
   const entries = elements.filter(element => element && !element.title && !element.link &&
@@ -95,10 +95,7 @@ export async function pageSymbols(elements, size, protectedNums = new Set()) {
       const element = entry.element;
       if (element.type === 700) cache.set(element, element.geometry.points);
       else {
-        const count = await element.stroke.points.size();
-        const raw = await element.stroke.points.getRange(0, count);
-        if (!Array.isArray(raw) || raw.length !== count) throw new Error('Could not read note symbol points');
-        cache.set(element, raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height)));
+        cache.set(element, await readStrokePoints(element, size, onUnavailable));
       }
     }
     return cache.get(entry.element);

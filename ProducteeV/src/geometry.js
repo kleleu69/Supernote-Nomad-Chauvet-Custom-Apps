@@ -54,6 +54,23 @@ export function emrToPixel(p, maxX, maxY, W, H) {
   return {x: W - (p.y / maxY) * W, y: (p.x / maxX) * H};
 }
 
+export async function readStrokePoints(element, size, onUnavailable = message => { throw new Error(message); }) {
+  const accessor = element.stroke.points;
+  const count = await accessor.size();
+  if (!Number.isSafeInteger(count) || count < 0) {
+    onUnavailable(`stroke ${element.numInPage}: sample points unavailable (count ${count})`);
+    return [];
+  }
+  if (count === 0) return [];
+  const raw = await accessor.getRange(0, count);
+  if (!Array.isArray(raw) || raw.length !== count ||
+      !raw.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y))) {
+    onUnavailable(`stroke ${element.numInPage}: incomplete sample points (expected ${count}, received ${Array.isArray(raw) ? raw.length : typeof raw})`);
+    return [];
+  }
+  return raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
+}
+
 /**
  * Is this hand-drawn point path a square outline? A square keeps almost every point
  * on its bbox edges and visits all four corners; round letters (o, a, 0, D) leave

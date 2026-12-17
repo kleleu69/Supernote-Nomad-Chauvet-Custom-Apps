@@ -154,6 +154,37 @@ test('scan reads all pages and recognizes first-style titles from their strokes'
   expect(commApi.recognizeElements).toHaveBeenCalledTimes(1);
 });
 
+test.each(['symbols', 'date borders'])('an unavailable %s stroke on page 5 warns but indexes all later pages', async part => {
+  const unreadable = {
+    type: 0, uuid: 'unreadable', numInPage: 175, maxX: 1872, maxY: 1404,
+    recognizeResult: {up_left_point_x: 700, up_left_point_y: 700,
+      down_right_point_x: part === 'symbols' ? 740 : 900, down_right_point_y: 740},
+    stroke: {points: {size: async () => -1, getRange: jest.fn()}},
+  };
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(7),
+    getElements: async page => ok([
+      {type: 500, textBox: {textContentFull: page === 6 ? 'Final reference #007' : `Content page ${page + 1}`,
+        textRect: {left: 100, top: 700, right: 650, bottom: 740}}},
+      ...(page === 4 ? [unreadable] : []),
+    ]),
+    getTitles: async () => ok([]),
+    getPageSize: async () => ok({width: 1404, height: 1872}),
+  };
+  const progress = jest.fn();
+  const warning = jest.fn();
+  const digest = await scanNote('/test.note', fileApi,
+    {recognizeElements: async () => ok('Handwriting'), recycleElement: jest.fn()},
+    progress, undefined, undefined, undefined, warning);
+  expect(digest.pages).toHaveLength(7);
+  expect(digest.references[0]).toMatchObject({value: '007', pages: [{page: 6, text: 'Final reference', count: 1}]});
+  expect(progress).toHaveBeenLastCalledWith(7, 7);
+  expect(digest.warnings).toEqual([{page: 4, parts: [expect.stringContaining(`${part}: stroke 175`)]}]);
+  expect(warning).toHaveBeenCalledWith(4, expect.stringContaining('stroke 175'));
+  expect(unreadable.stroke.points.getRange).not.toHaveBeenCalled();
+  expect(unreadable.type).toBe(0);
+});
+
 test('unboxed dates are not included in the boxed-date index', async () => {
   const box = (text, top) => ({type: 500, textBox: {
     textContentFull: text, textRect: {left: 20, top, right: 400, bottom: top + 20},
@@ -313,6 +344,19 @@ test('unchanged notes reuse their persisted index without page reads or OCR; for
   expect(cached).toEqual(previous);
   expect(fileApi.getElements).not.toHaveBeenCalled();
   await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, previous, true);
+  expect(fileApi.getElements).toHaveBeenCalledTimes(1);
+});
+
+test('completed indexes with detection warnings are cached until the note changes or refresh is forced', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  const previous = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);
+  previous.warnings = [{page: 0, parts: ['symbols: stroke 175: sample points unavailable (count -1)']}];
+  fileApi.getElements.mockClear();
+  const cached = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, previous);
+  expect(cached.warnings).toEqual(previous.warnings);
+  expect(fileApi.getElements).not.toHaveBeenCalled();
+  const refreshed = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1, null, previous, true);
+  expect(refreshed.warnings).toEqual([]);
   expect(fileApi.getElements).toHaveBeenCalledTimes(1);
 });
 

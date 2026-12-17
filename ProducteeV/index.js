@@ -183,6 +183,7 @@ async function syncWithTodoApp() {
 let digestBusy = false;
 let digestRescanPending = false;
 const digestUpdatedAt = new Map();
+const digestFailures = new Map();
 let noteActivityVersion = 0;
 const scheduleNoteDigest = createIdleScheduler(() => {
   readActiveNote()
@@ -197,6 +198,8 @@ async function updateNoteDigests(path, force = false) {
   if (!path || !/\.note$/i.test(path)) return;
   const note = await readActiveNote();
   if (!note || note.path !== path) return;
+  if (!force && digestFailures.has(path) &&
+      digestFailures.get(path) === await BoxTodoNative.noteRevision(path)) return;
   if (digestBusy) {
     if (force) toast('ProducteeV is already indexing a note.');
     else digestRescanPending = true;
@@ -205,6 +208,7 @@ async function updateNoteDigests(path, force = false) {
   const now = Date.now();
   if (!force && now - (digestUpdatedAt.get(path) || 0) < 5 * 60 * 1000) return;
   digestBusy = true;
+  const version = noteActivityVersion;
   try {
     if (!(await ensurePerms())) throw new Error('File permission is required');
     const previous = (await loadDigests())[path];
@@ -213,9 +217,11 @@ async function updateNoteDigests(path, force = false) {
       (page, total) => DeviceEventEmitter.emit('producteev_index_progress', {path, page, total}),
       previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
+      (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);
+    digestFailures.delete(path);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
     if (digest.summary?.lines?.length) {
@@ -232,7 +238,13 @@ async function updateNoteDigests(path, force = false) {
     }
   } catch (e) {
     blog(`[digest] ${e && e.message}`);
-    if (!(e instanceof NoteContextChangedError) && activeNotePath === path) {
+    if (!(e instanceof NoteContextChangedError) && activeNotePath === path && version === noteActivityVersion) {
+      digestRescanPending = false;
+      try {
+        digestFailures.set(path, await BoxTodoNative.noteRevision(path));
+      } catch (error) {
+        blog(`[digest] Could not record failed note revision: ${String(error)}`);
+      }
       toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
     }
   } finally {
@@ -472,6 +484,7 @@ async function handlePenUp(els, timingTicket) {
     const note = await readActiveNote();
     if (!note) return;
     const path = note.path;
+    digestFailures.delete(path);
     const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
     if (typeof page0 !== 'number') return;
     scheduleNoteDigest();

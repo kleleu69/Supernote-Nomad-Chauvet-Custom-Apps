@@ -14,6 +14,7 @@ const mockFloating = {
   suspend: jest.fn().mockResolvedValue(),
 };
 const mockNative = {
+  noteRevision: jest.fn().mockResolvedValue('revision'),
   appendLog: jest.fn().mockResolvedValue(true),
   noteIds: jest.fn().mockResolvedValue({fileId: 'file', pageId: 'page'}),
   createTask: jest.fn().mockResolvedValue('test-task'),
@@ -178,13 +179,17 @@ test('ignores a small square geometry produced by another plugin', async () => {
   expect(mockState.tasks).toHaveLength(before);
 });
 
-test('a failed index can retry immediately, but a successful index is throttled', async () => {
-  mockScanDigest.mockRejectedValueOnce(new Error('note changed'));
+test('a failed index retries after its note revision changes, while successful indexing remains throttled', async () => {
+  mockScanDigest.mockRejectedValueOnce(new Error('unreadable page'));
   mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(mockScanDigest).toHaveBeenCalledTimes(1);
   expect(mockSaveDigest).not.toHaveBeenCalled();
 
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(mockScanDigest).toHaveBeenCalledTimes(1);
+  mockNative.noteRevision.mockResolvedValue('changed revision');
   mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(mockScanDigest).toHaveBeenCalledTimes(2);
@@ -312,4 +317,25 @@ test('active-note To-Do synchronization does not complete tasks from other notes
   expect(foreign.status).toBe('open');
   expect(mockNative.getTasks.mock.calls.at(-1)[0]).not.toContain('foreign');
   mockState.tasks.splice(mockState.tasks.indexOf(foreign), 1);
+});
+
+test('a fatal scan failure does not restart queued indexing of the same revision; explicit refresh can retry', async () => {
+  let fail;
+  const before = mockScanDigest.mock.calls.length;
+  mockScanDigest.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(fail).toBeDefined();
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const scheduled = mockDigestScheduler.schedule.mock.calls.length;
+  fail(new Error('Unreadable native page'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockDigestScheduler.schedule).toHaveBeenCalledTimes(scheduled);
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 1);
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
 });
