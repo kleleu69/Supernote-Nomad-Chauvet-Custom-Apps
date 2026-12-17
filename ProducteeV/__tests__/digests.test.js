@@ -328,6 +328,139 @@ function currentNoteFixture() {
   return {fileApi, commApi, noteApi, native};
 }
 
+function resumableNoteFixture() {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  fileApi.getNoteTotalPageNum.mockResolvedValue(ok(3));
+  fileApi.getPageSize.mockResolvedValue(ok({width: 1404, height: 1872}));
+  const text = (value, left, top, right, bottom) => ({type: 500, layerNum: 0,
+    textBox: {textContentFull: value, textRect: {left, top, right, bottom}}});
+  fileApi.getElements.mockImplementation(async page => ok(page === 0 ? [
+    {type: 0, uuid: 'title', numInPage: 3},
+    text('Hash reference', 100, 390, 550, 480),
+    ...hashGeometry({x1: 600, y1: 400, x2: 680, y2: 480})
+      .map((geometry, i) => ({type: 700, layerNum: 0, numInPage: i + 10, geometry})),
+    text('Specification #007', 100, 500, 450, 540),
+    {type: 0, numInPage: 175, layerNum: 0,
+      recognizeResult: {up_left_point_x: 500, up_left_point_y: 500, down_right_point_x: 540, down_right_point_y: 540},
+      stroke: {points: {size: async () => -1}}},
+  ] : page === 1 ? [text('Middle body', 100, 200, 400, 240)] : [
+    text('05/12/2026', 420, 110, 680, 140),
+    {type: 700, geometry: {type: 'GEO_polygon', points: [
+      {x: 400, y: 100}, {x: 700, y: 100}, {x: 700, y: 150}, {x: 400, y: 150},
+    ]}},
+  ]));
+  fileApi.getTitles.mockImplementation(async (_path, [page]) =>
+    ok(page === 0 ? [{style: 1, Y: 60, controlTrailNums: [3]}] : []));
+  commApi.recognizeElements = jest.fn(async () => ok('Project'));
+  commApi.recycleElement = jest.fn();
+  return {fileApi, commApi, noteApi, native};
+}
+
+test('serialized checkpoints resume at the next page and retain earlier OCR, references, headlines and warnings', async () => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  let version = 0;
+  let checkpoint;
+  const save = async snapshot => { checkpoint = JSON.parse(JSON.stringify(snapshot)); };
+  await expect(scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => version,
+    page => { if (page === 1) version++; }, undefined, false, undefined, undefined, undefined,
+    {onCheckpoint: save})).rejects.toThrow('changed while indexing');
+  expect(checkpoint.pages).toHaveLength(1);
+  expect(checkpoint.revision).toBe('revision');
+  fileApi.getElements.mockClear();
+  commApi.recognizeElements.mockClear();
+  version = 0;
+  const progress = jest.fn();
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => version,
+    progress, undefined, false, undefined, undefined, undefined, {checkpoint, onCheckpoint: save});
+  expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([1, 2]);
+  expect(commApi.recognizeElements).not.toHaveBeenCalled();
+  expect(progress).toHaveBeenNthCalledWith(1, 1, 3);
+  expect(progress).toHaveBeenLastCalledWith(3, 3);
+  expect(digest.pages).toHaveLength(3);
+  expect(digest.headings).toEqual([{page: 0, text: 'Project'}]);
+  expect(digest.references).toEqual(expect.arrayContaining([
+    expect.objectContaining({value: 'Hash reference'}),
+    expect.objectContaining({value: '007'}),
+  ]));
+  expect(digest.recentDates).toMatchObject([{date: '2026-12-05', page: 2, title: 'Project'}]);
+  expect(digest.warnings).toEqual([{page: 0, parts: [expect.stringContaining('stroke 175')]}]);
+});
+
+test.each(['revision', 'page count', 'forced refresh'])('does not reuse checkpoints after a changed %s', async change => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const checkpoint = {
+    checkpointVersion: 1, indexVersion: 4, revision: change === 'revision' ? 'old revision' : 'revision',
+    totalPages: change === 'page count' ? 4 : 3,
+    pages: [{page: 0, text: 'Stale recognition'}], headings: [], dateLines: [],
+    dateTitles: [], referenceLines: [], warnings: [],
+  };
+  const progress = jest.fn();
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    progress, undefined, change === 'forced refresh', undefined, undefined, undefined, {checkpoint});
+  expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([0, 1, 2]);
+  expect(progress).toHaveBeenNthCalledWith(1, 0, 3);
+  expect(digest.pages[0].text).not.toContain('Stale recognition');
+});
+
+test('a checkpoint save failure never advertises the unsaved page as completed', async () => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const progress = jest.fn();
+  await expect(scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    progress, undefined, false, undefined, undefined, undefined,
+    {onCheckpoint: async snapshot => {
+      if (snapshot.pages.length === 2) throw new Error('checkpoint storage unavailable');
+    }})).rejects.toThrow('checkpoint storage unavailable');
+  expect(progress).toHaveBeenLastCalledWith(1, 3);
+});
+
+test('invalid checkpoints fail explicitly instead of silently losing saved recognition', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  await expect(scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    undefined, undefined, false, undefined, undefined, undefined,
+    {checkpoint: {checkpointVersion: 1, pages: [{page: 2, text: 'Noncontiguous'}]}}))
+    .rejects.toThrow('Invalid ProducteeV scan checkpoint');
+  expect(fileApi.getElements).not.toHaveBeenCalled();
+});
+
+test.each(['app switch', 'pen edit'])('an interrupted geometry save retains safe completed progress after an %s', async interruption => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  const points = [{x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540}, {x: 400, y: 540}, {x: 400, y: 500}];
+  fileApi.getNoteTotalPageNum.mockResolvedValue(ok(2));
+  fileApi.getPageSize.mockResolvedValue(ok({width: 1000, height: 1000}));
+  fileApi.getElements.mockImplementation(async page => ok(page === 0 ? [
+    {type: 500, textBox: {textContentFull: 'Completed page'}},
+  ] : [
+    {
+      type: 0, uuid: 'border', numInPage: 9, layerNum: 0, maxX: 1000, maxY: 1000,
+      recognizeResult: {up_left_point_x: 400, up_left_point_y: 500, down_right_point_x: 600, down_right_point_y: 540},
+      stroke: {points: {size: async () => points.length, getRange: async () => points.map(p => ({x: p.y, y: 1000 - p.x}))}},
+    },
+    {type: 500, textBox: {textContentFull: '07/12/2026', textRect: {left: 410, top: 510, right: 590, bottom: 530}}},
+  ]));
+  commApi.createElement = jest.fn(async () => ok({type: 700, uuid: 'rectangle'}));
+  commApi.modifyPageElements = jest.fn(async () => ok([9]));
+  commApi.recycleElement = jest.fn();
+  let revision = 'original';
+  let version = 0;
+  let inkVersion = 0;
+  let checkpoint;
+  native.noteRevision.mockImplementation(async () => revision);
+  noteApi.saveCurrentNote.mockResolvedValueOnce(ok(true)).mockImplementation(async () => {
+    revision = 'straightened';
+    version++;
+    if (interruption === 'pen edit') inkVersion++;
+    return ok(true);
+  });
+  await expect(scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => version,
+    undefined, undefined, false, undefined, undefined, undefined,
+    {onCheckpoint: async snapshot => { checkpoint = JSON.parse(JSON.stringify(snapshot)); },
+      contentVersion: () => inkVersion}))
+    .rejects.toThrow('changed while');
+  expect(checkpoint.revision).toBe(interruption === 'pen edit' ? 'original' : 'straightened');
+  expect(checkpoint.pages).toEqual([{page: 0, text: 'Completed page'}]);
+  expect(checkpoint.dateLines).toEqual([]);
+});
+
 test('saves the active note before reading its index', async () => {
   const {fileApi, commApi, noteApi, native} = currentNoteFixture();
   const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);

@@ -23,7 +23,7 @@ import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
 import {createIdleScheduler, scanCurrentNote} from './src/digests';
-import {loadDigests, saveDigest} from './src/digestStore';
+import {loadDigests, loadScanCheckpoint, saveDigest, saveScanCheckpoint} from './src/digestStore';
 import {syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
@@ -185,6 +185,7 @@ let digestRescanPending = false;
 const digestUpdatedAt = new Map();
 const digestFailures = new Map();
 let noteActivityVersion = 0;
+let noteContentVersion = 0;
 const scheduleNoteDigest = createIdleScheduler(() => {
   readActiveNote()
     .then(note => note && updateNoteDigests(note.path))
@@ -212,12 +213,20 @@ async function updateNoteDigests(path, force = false) {
   try {
     if (!(await ensurePerms())) throw new Error('File permission is required');
     const previous = (await loadDigests())[path];
+    const checkpoint = force ? null : await loadScanCheckpoint(path);
+    let progressStarted = false;
     const digest = await scanCurrentNote(
       path, PluginFileAPI, PluginCommAPI, PluginNoteAPI, BoxTodoNative, () => noteActivityVersion,
-      (page, total) => DeviceEventEmitter.emit('producteev_index_progress', {path, page, total}),
+      (page, total) => {
+        if (!progressStarted && page > 0) blog(`[digest] Resuming after ${page}/${total} completed pages`);
+        progressStarted = true;
+        DeviceEventEmitter.emit('producteev_index_progress', {path, page, total});
+      },
       previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
+      {checkpoint, onCheckpoint: snapshot => saveScanCheckpoint(path, snapshot),
+        contentVersion: () => noteContentVersion},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);
@@ -239,6 +248,12 @@ async function updateNoteDigests(path, force = false) {
   } catch (e) {
     blog(`[digest] ${e && e.message}`);
     if (!(e instanceof NoteContextChangedError) && activeNotePath === path && version === noteActivityVersion) {
+      try {
+        await assertNoteScope(note);
+      } catch (error) {
+        if (error instanceof NoteContextChangedError) return;
+        throw error;
+      }
       digestRescanPending = false;
       try {
         digestFailures.set(path, await BoxTodoNative.noteRevision(path));
@@ -566,6 +581,7 @@ if (GESTURE_TIMING_ENABLED) {
 
 PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {
+    noteContentVersion++;
     noteActivityVersion++;
     handlePenUp(els, penTiming.ticket());
   },

@@ -53,7 +53,10 @@ jest.mock('../src/digests', () => ({
   },
   scanCurrentNote: mockScanDigest,
 }));
-jest.mock('../src/digestStore', () => ({saveDigest: mockSaveDigest, loadDigests: async () => ({})}));
+jest.mock('../src/digestStore', () => ({
+  saveDigest: mockSaveDigest, loadDigests: async () => ({}),
+  loadScanCheckpoint: async () => null, saveScanCheckpoint: jest.fn(),
+}));
 jest.mock('../src/nativeDigests', () => ({syncNativeDigest: mockSyncNativeDigest}));
 jest.mock('sn-plugin-lib', () => ({
   ElementDataAccessor: class {
@@ -336,6 +339,25 @@ test('a fatal scan failure does not restart queued indexing of the same revision
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(mockScanDigest).toHaveBeenCalledTimes(before + 1);
   mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
+});
+
+test('an SDK failure during foreground loss does not block resuming the same revision when JS scope events arrive late', async () => {
+  let fail;
+  const before = mockScanDigest.mock.calls.length;
+  mockScanDigest.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(fail).toBeDefined();
+  mockFloating.getNoteContext.mockResolvedValue({active: false, revision: 6});
+  fail(new Error('This app is not allowed to use this API'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  mockEvents.producteev_note_scope({active: false, revision: 6});
+  mockFloating.getNoteContext.mockResolvedValue({active: true, revision: 7});
+  mockEvents.producteev_note_scope({active: true, revision: 7});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
 });

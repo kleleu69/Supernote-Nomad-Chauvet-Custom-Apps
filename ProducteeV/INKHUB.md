@@ -1,4 +1,4 @@
-# ProducteeV 1.4.2 - InkHub submission
+# ProducteeV 1.4.3 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.2
-- **Build:** 25, Release
+- **Version:** 1.4.3
+- **Build:** 27, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.2.snplg`
+- **Plugin package:** `ProducteeV-1.4.3.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -47,6 +47,15 @@ shortcut at the bottom right folds and unfolds the panel, and ProducteeV
 remembers the last feature you opened. Unchanged notes reuse their saved index.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.3
+
+- Completed-page checkpoints retain recognition and index metadata per note.
+- Reopening the plugin after switching apps or restarting it resumes unchanged
+  notes at the next unfinished page, without repeating earlier OCR.
+- Changed notes restart safely; Refresh index intentionally starts from scratch.
+- Partial scans are not published as native Digests.
+- SDK failures caused by leaving Notes do not block the next resume attempt.
 
 ### What's new in 1.4.2
 
@@ -127,7 +136,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.2.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.3.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

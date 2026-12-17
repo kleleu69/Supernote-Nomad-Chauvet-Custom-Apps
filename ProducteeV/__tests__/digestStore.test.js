@@ -59,6 +59,37 @@ test('serializes concurrent index updates so neither note is lost', async () => 
   });
 });
 
+test('persists isolated scan checkpoints without exposing them as completed note indexes', async () => {
+  let contents = JSON.stringify({'/old.note': {updated: 1}});
+  mockReadText.mockImplementation(async () => contents);
+  mockWriteText.mockImplementation(async (expected, text) => {
+    expect(expected).toBe(contents);
+    contents = text;
+    return true;
+  });
+  const {saveScanCheckpoint, loadScanCheckpoint, loadDigests, saveDigest} = require('../src/digestStore');
+  const first = {pages: [{page: 0, text: 'Saved recognition'}], revision: 'first'};
+  const second = {pages: [{page: 0, text: 'Other note recognition'}], revision: 'second'};
+  await Promise.all([saveScanCheckpoint('/first.note', first), saveScanCheckpoint('/second.note', second)]);
+  expect(await loadScanCheckpoint('/first.note')).toEqual(first);
+  expect(await loadScanCheckpoint('/second.note')).toEqual(second);
+  expect(await loadDigests()).toEqual({'/old.note': {updated: 1}});
+  await saveDigest('/first.note', {updated: 2});
+  expect(await loadScanCheckpoint('/first.note')).toBeNull();
+  expect(await loadScanCheckpoint('/second.note')).toEqual(second);
+  expect(await loadDigests()).toEqual({'/old.note': {updated: 1}, '/first.note': {updated: 2}});
+});
+
+test('a failed checkpoint write is reported and preserves the prior saved progress', async () => {
+  const saved = {pages: [{page: 0, text: 'Saved'}]};
+  const contents = JSON.stringify({__scanCheckpoints: {'/note': saved}});
+  mockReadText.mockResolvedValue(contents);
+  mockWriteText.mockRejectedValue(new Error('storage unavailable'));
+  const {saveScanCheckpoint, loadScanCheckpoint} = require('../src/digestStore');
+  await expect(saveScanCheckpoint('/note', {pages: []})).rejects.toThrow('storage unavailable');
+  expect(await loadScanCheckpoint('/note')).toEqual(saved);
+});
+
 test('corrections update references and summaries and survive identical rescans', async () => {
     let contents = JSON.stringify({'/note': {
       updated: 1, pages: [{page: 0, text: 'Reference #12.'}], headings: [], corrections: [],

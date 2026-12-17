@@ -52,7 +52,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.2** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.3** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and the overview belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -60,8 +60,13 @@ the panel or after 15 seconds without pen activity, at most once per five
 minutes after a successful automatic index. Pen/context interruptions can retry.
 Fatal failures do not automatically repeat against the same note revision;
 editing the note or choosing **Refresh index** permits another attempt.
-It saves the active note before reading and discards a scan if pen activity,
+It saves the active note before reading and stops a scan if pen activity,
 the active note, or the on-disk revision changes during indexing.
+Completed pages are checkpointed atomically per note, including OCR, headlines,
+references, boxed dates and warnings. Reopening ProducteeV on an unchanged note resumes
+at the next unfinished page, even after a plugin restart. Changed revisions or
+page counts restart safely; **Refresh index** also discards saved progress.
+Only a completed index is displayed or exported to the native Digest app.
 Unchanged, successfully indexed notes reuse their persisted index without any
 page reads or OCR. Within a scan, identical handwriting selections are recognized
 only once; date OCR is limited to isolated box contents rather than recognizing
