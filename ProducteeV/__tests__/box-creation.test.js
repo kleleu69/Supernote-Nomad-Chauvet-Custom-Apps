@@ -12,6 +12,7 @@ const mockFloating = {
   canShow: jest.fn().mockResolvedValue(true),
   resume: jest.fn().mockResolvedValue(true),
   suspend: jest.fn().mockResolvedValue(),
+  setPanelVisible: jest.fn().mockResolvedValue(),
 };
 const mockNative = {
   noteRevision: jest.fn().mockResolvedValue('revision'),
@@ -254,19 +255,24 @@ test('a native Digest failure is explicit without losing the successfully saved 
 test('floating taps unfold and fold the panel without hiding the launcher', async () => {
   const {PluginManager} = require('sn-plugin-lib');
   mockFloating.suspend.mockClear();
+  mockFloating.setPanelVisible.mockClear();
   await mockEvents.producteev_floating_open();
   expect(PluginManager.showPluginView).toHaveBeenCalledTimes(1);
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(true);
   await mockEvents.producteev_floating_open();
   expect(PluginManager.closePluginView).toHaveBeenCalledTimes(1);
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(false);
   mockEvents.producteev_panel_visibility(true);
   await mockEvents.producteev_floating_open();
   expect(PluginManager.closePluginView).toHaveBeenCalledTimes(2);
   mockLife.listener.onMsg({state: 3});
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(false);
   expect(mockFloating.suspend).not.toHaveBeenCalled();
   await mockEvents.producteev_floating_open();
   expect(PluginManager.showPluginView).toHaveBeenCalledTimes(2);
   mockLife.listener.onMsg({state: 4});
   expect(mockFloating.suspend).toHaveBeenCalledTimes(1);
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(false);
 });
 
 test('failed folding is reported and leaves the panel available for a retry', async () => {
@@ -276,6 +282,7 @@ test('failed folding is reported and leaves the panel available for a retry', as
   mockEvents.producteev_panel_visibility(true);
   await mockEvents.producteev_floating_open();
   expect(ToastAndroid.show).toHaveBeenCalledWith(expect.stringContaining('Could not fold'), ToastAndroid.LONG);
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(true);
   await mockEvents.producteev_floating_open();
   expect(PluginManager.closePluginView).toHaveBeenCalledTimes(2);
 });
@@ -287,6 +294,7 @@ test('outside Notes, cached paths cannot trigger pen processing or forced/idle i
   PluginCommAPI.lassoElements.mockClear();
   mockFloating.getNoteContext.mockResolvedValue({active: false, revision: 2});
   mockEvents.producteev_note_scope({active: false, revision: 2});
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(false);
   expect(mockDigestScheduler.schedule.cancel).toHaveBeenCalled();
   mockPenListeners.event_pen_up.onMsg([{type: 0}]);
   mockEvents.producteev_refresh_digest('/Note/test.note');
@@ -402,8 +410,10 @@ test('the floating gear opens Main menu without folding, and the plugin shortcut
   await mockEvents.producteev_floating_menu();
   expect(DeviceEventEmitter.emit).toHaveBeenCalledWith('producteev_main_menu');
   mockEvents.producteev_panel_visibility(false);
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(false);
   await mockEvents.producteev_floating_open();
   expect(DeviceEventEmitter.emit).toHaveBeenCalledWith('producteev_panel_open');
+  expect(mockFloating.setPanelVisible).toHaveBeenLastCalledWith(true);
 });
 
 test('Summary refreshes after the first durable dates/references checkpoint without waiting for the entire scan', async () => {

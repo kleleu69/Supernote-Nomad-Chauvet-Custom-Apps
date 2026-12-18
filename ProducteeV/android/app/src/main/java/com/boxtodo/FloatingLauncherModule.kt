@@ -62,10 +62,13 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
     private var icon: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var bounds = LauncherBounds(0, 0, 1, 1)
+    private var panelVisible = false
 
     private val noteScope = NoteForegroundMonitor(host, { active, revision ->
-        if (!active) removeLauncher()
-        else restoreLauncher()
+        if (!active) {
+            panelVisible = false
+            removeLauncher()
+        } else restoreLauncher()
         if (react.hasActiveReactInstance()) {
             val event = Arguments.createMap().apply {
                 putBoolean("active", active)
@@ -206,7 +209,9 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
             val view = LinearLayout(note ?: host).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(Color.WHITE)
-                addView(LauncherView(context, true), LinearLayout.LayoutParams(lp.height, lp.height))
+                addView(LauncherView(context, true).apply {
+                    visibility = if (panelVisible) View.VISIBLE else View.GONE
+                }, LinearLayout.LayoutParams(lp.height, lp.height))
                 addView(LauncherView(context, false), LinearLayout.LayoutParams(lp.height, lp.height))
             }
             icon = view
@@ -264,6 +269,14 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         else promise.resolve(false)
     }
 
+    @ReactMethod
+    fun setPanelVisible(visible: Boolean, promise: Promise) = run(promise) {
+        panelVisible = visible && noteScope.refresh()
+        icon?.getChildAt(0)?.visibility = if (panelVisible) View.VISIBLE else View.GONE
+        refreshBounds()
+        promise.resolve(null)
+    }
+
     // NativeEventEmitter compatibility; DeviceEventEmitter also works.
     @ReactMethod fun addListener(eventName: String) = Unit
     @ReactMethod fun removeListeners(count: Double) = Unit
@@ -294,16 +307,16 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
             }
             LauncherBounds(frame.left, frame.top, frame.right, frame.bottom)
         }
+        val buttons = if (panelVisible) 2 else 1
         val size = min(
-            // Notes toolbar buttons are 103 pixels high at the Nomad's 300 dpi.
-            (55 * host.resources.displayMetrics.density).roundToInt(),
-            min((bounds.right - bounds.left) / 2, bounds.bottom - bounds.top).coerceAtLeast(1)
+            (44 * host.resources.displayMetrics.density).roundToInt(),
+            min((bounds.right - bounds.left) / buttons, bounds.bottom - bounds.top).coerceAtLeast(1)
         ).coerceAtLeast(1)
         params?.apply {
-            width = size * 2
+            width = size * buttons
             height = size
             val anchor = bounds.bottomRight(size)
-            x = anchor.first - size
+            x = anchor.first - size * (buttons - 1)
             y = anchor.second
         }
     }
@@ -364,6 +377,7 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         restoreLauncher()
     }
     override fun onActivityPaused(activity: Activity) {
+        if (isNote(activity)) panelVisible = false
         if (resumedNote?.get() === activity) resumedNote = null
         if (panelOwner?.get() === activity) removeLauncher()
     }

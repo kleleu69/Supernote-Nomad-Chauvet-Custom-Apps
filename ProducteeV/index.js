@@ -638,7 +638,7 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
     scheduleNoteDigest.cancel();
     digestRescanPending = false;
     if (panelVisible) {
-      panelVisible = false;
+      setPanelVisibility(false);
       PluginManager.closePluginView().catch(error => blog(`[context] ${error && error.message}`));
     }
   } else {
@@ -658,8 +658,12 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
 DeviceEventEmitter.addListener('producteev_floating_error', reportFloatingError);
 let panelVisible = false;
 let floatingToggleBusy = false;
+function setPanelVisibility(visible) {
+  panelVisible = visible;
+  if (FloatingLauncher) FloatingLauncher.setPanelVisible(visible).catch(reportFloatingError);
+}
 DeviceEventEmitter.addListener('producteev_panel_visibility', visible => {
-  panelVisible = visible === true;
+  setPanelVisibility(visible === true);
 });
 async function openFloatingPanel(menu = false) {
   if (floatingToggleBusy) return;
@@ -667,7 +671,7 @@ async function openFloatingPanel(menu = false) {
   try {
     if (panelVisible && !menu) {
       if (await PluginManager.closePluginView() !== true) throw new Error('Could not fold the ProducteeV panel');
-      panelVisible = false;
+      setPanelVisibility(false);
       return;
     }
     const note = await readActiveNote();
@@ -675,7 +679,7 @@ async function openFloatingPanel(menu = false) {
       throw new Error('Open a note before using ProducteeV');
     }
     if (await PluginManager.showPluginView() !== true) throw new Error('Could not open the ProducteeV panel');
-    panelVisible = true;
+    setPanelVisibility(true);
     DeviceEventEmitter.emit(menu ? 'producteev_main_menu' : 'producteev_panel_open');
     updateNoteDigests(note.path).catch(reportFloatingError);
   } catch (error) {
@@ -689,7 +693,7 @@ DeviceEventEmitter.addListener('producteev_floating_menu', () => openFloatingPan
 
 PluginManager.registerPluginLifeListener({
   onMsg(event) {
-    if (event.state === 3 || event.state === 4 || event.state === 5) panelVisible = false;
+    if (event.state === 3 || event.state === 4 || event.state === 5) setPanelVisibility(false);
     if (!FloatingLauncher) return;
     if (event.state === 4 || event.state === 5) {
       noteActivityVersion++;
@@ -722,7 +726,7 @@ PluginManager.registerButton(1, ['NOTE'], {
 });
 PluginManager.registerButtonListener({
   onButtonPress() {
-    panelVisible = true;
+    setPanelVisibility(true);
     DeviceEventEmitter.emit('producteev_panel_open');
     readActiveNote()
       .then(note => {

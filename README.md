@@ -99,9 +99,11 @@ The panel opens on Tasks every time, regardless of the previously selected featu
 Existing feature preferences remain separate from tasks and indexes.
 The ProducteeV icon is enclosed in a thin square border and fixed to the
 bottom-right of the display. Its square button matches the Notes toolbar button
-height (103 pixels on the Nomad); tap it to unfold or fold the panel. It cannot be dragged,
+height scaled to 80% (about 82 pixels on the Nomad); tap it to unfold or fold the panel. It cannot be dragged,
 and its enabled state survives restarts.
-The gear immediately to the left of the ProducteeV icon opens **Main menu**.
+The gear immediately to the left of the ProducteeV icon appears only while
+the plugin panel is displayed in Notes and opens **Main menu**. Folding the
+panel leaves only the smaller ProducteeV shortcut visible while writing a note.
 **Floating icon** is now inside that menu, not the feature sidebar, and toggles
 both shortcuts. When hidden, the panel still offers a gear for Main menu.
 There is no Close button; when the

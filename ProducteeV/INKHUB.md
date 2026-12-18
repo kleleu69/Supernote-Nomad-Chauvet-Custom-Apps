@@ -7,7 +7,7 @@ Check the current InkHub form's field limits and requirements before uploading.
 
 - **Name:** ProducteeV
 - **Version:** 1.4.4
-- **Build:** 30, Release
+- **Build:** 31, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
@@ -45,7 +45,8 @@ ProducteeV brings four practical views to your Supernote Nomad:
 
 Inline page icons return to the original pages from the plugin. A square
 shortcut at the bottom right folds and unfolds the panel. The gear immediately
-to its left opens Main menu, which contains the Floating icon option.
+to its left appears only while the panel is displayed in Notes and opens
+Main menu, which contains the Floating icon option. The shortcut is 20% smaller.
 ProducteeV opens on Tasks. Navigation follows Tasks, Recent dates, References,
 Summary. Features refresh in that order without opening their tabs.
 Unchanged notes reuse their saved index and interrupted scans resume.
@@ -61,6 +62,7 @@ editor. Every feature, including task totals, follows the active note.
 - Event-driven refresh order: Tasks, Recent dates, References, Summary.
 - Completed-page dates and references update while indexing continues.
 - Gear shortcut beside ProducteeV opens Main menu; Floating icon moves there.
+- Gear is hidden while the panel is folded; the floating shortcut is 20% smaller.
 - Every panel opening starts on Tasks.
 - Foreground recovery clears failed-revision blocks after delayed notifications.
   Reopening ProducteeV resumes retained checkpoints without resetting the index.
