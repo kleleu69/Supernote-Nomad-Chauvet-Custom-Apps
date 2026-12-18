@@ -22,8 +22,8 @@ import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
-import {createIdleScheduler, scanCurrentNote} from './src/digests';
-import {loadDigests, loadScanCheckpoint, saveDigest, saveScanCheckpoint} from './src/digestStore';
+import {createIdleScheduler, refreshSavedSummary, scanCurrentNote} from './src/digests';
+import {loadDigests, loadScanCheckpoint, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
 import {syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
@@ -82,6 +82,11 @@ async function restoreFloatingLauncher(path) {
 async function restoreCurrentNoteLauncher() {
   const note = await readActiveNote();
   await restoreFloatingLauncher(note?.path);
+  if (note) {
+    digestFailures.delete(note.path);
+    digestUpdatedAt.delete(note.path);
+    scheduleNoteDigest();
+  }
 }
 
 let activeNotePath = '';
@@ -210,10 +215,38 @@ async function updateNoteDigests(path, force = false) {
   if (!force && now - (digestUpdatedAt.get(path) || 0) < 5 * 60 * 1000) return;
   digestBusy = true;
   const version = noteActivityVersion;
+  let summaryAttempted = false;
+  const refreshSummary = async () => {
+    if (summaryAttempted || version !== noteActivityVersion) return;
+    summaryAttempted = true;
+    try {
+      blog('[refresh] Summary');
+      if (!NativeModules.SavedOcr) throw new Error('Saved Supernote OCR reader is unavailable in this build');
+      await refreshSavedSummary(path, NativeModules.SavedOcr, BoxTodoNative, () => assertActiveNote(note),
+        saveNoteSummary, async summary => {
+          DeviceEventEmitter.emit('boxtodo_changed');
+          blog(`[summary] ${summary.lines.length} lines from saved Supernote OCR`);
+          if (summary.lines.length) {
+            const exported = await syncNativeDigest(path, summary.lines.map(line => line.text));
+            blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
+          }
+        });
+    } catch (error) {
+      if (!(error instanceof NoteContextChangedError)) {
+        blog(`[summary] ${error && error.message}`);
+        toast(`Summary update failed: ${error && error.message ? error.message : 'unknown error'}`);
+      }
+    }
+  };
   try {
     if (!(await ensurePerms())) throw new Error('File permission is required');
+    blog('[refresh] Tasks');
+    await syncWithTodoApp();
+    await assertActiveNote(note);
+    DeviceEventEmitter.emit('boxtodo_changed');
     const previous = (await loadDigests())[path];
     const checkpoint = force ? null : await loadScanCheckpoint(path);
+    blog('[refresh] Recent dates, then References on each page');
     let progressStarted = false;
     const digest = await scanCurrentNote(
       path, PluginFileAPI, PluginCommAPI, PluginNoteAPI, BoxTodoNative, () => noteActivityVersion,
@@ -225,7 +258,11 @@ async function updateNoteDigests(path, force = false) {
       previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
-      {checkpoint, onCheckpoint: snapshot => saveScanCheckpoint(path, snapshot),
+      {checkpoint, onCheckpoint: async snapshot => {
+        await saveScanCheckpoint(path, snapshot);
+        DeviceEventEmitter.emit('boxtodo_changed');
+        if (snapshot.pages.length) await refreshSummary();
+      },
         contentVersion: () => noteContentVersion},
     );
     await assertActiveNote(note);
@@ -233,18 +270,6 @@ async function updateNoteDigests(path, force = false) {
     digestFailures.delete(path);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
-    if (digest.summary?.lines?.length) {
-      try {
-        await assertActiveNote(note);
-        const exported = await syncNativeDigest(path, digest.summary.lines.map(line => line.text));
-        blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
-      } catch (error) {
-        if (error instanceof NoteContextChangedError) throw error;
-        digestUpdatedAt.delete(path);
-        blog(`[native-digest] ${error && error.message}`);
-        toast(`Note indexed; native Digest update failed: ${error && error.message ? error.message : 'unknown error'}`);
-      }
-    }
   } catch (e) {
     blog(`[digest] ${e && e.message}`);
     if (!(e instanceof NoteContextChangedError) && activeNotePath === path && version === noteActivityVersion) {
@@ -263,6 +288,7 @@ async function updateNoteDigests(path, force = false) {
       toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
     }
   } finally {
+    await refreshSummary();
     digestBusy = false;
     DeviceEventEmitter.emit('producteev_index_progress', null);
     if (digestRescanPending && activeNotePath) {
@@ -500,6 +526,7 @@ async function handlePenUp(els, timingTicket) {
     if (!note) return;
     const path = note.path;
     digestFailures.delete(path);
+    digestUpdatedAt.delete(path);
     const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
     if (typeof page0 !== 'number') return;
     scheduleNoteDigest();
@@ -590,7 +617,10 @@ PluginManager.registerEventListener('event_pen_up', 1, {
 // ---- To-Do provider changes ------------------------------------------------------------------
 DeviceEventEmitter.addListener('boxtodo_tasks_changed', () => {
   syncWithTodoApp()
-    .then(() => DeviceEventEmitter.emit('boxtodo_changed'))
+    .then(() => {
+      DeviceEventEmitter.emit('boxtodo_changed');
+      scheduleNoteDigest();
+    })
     .catch(e => {
       blog(`[sync] ${e && e.message}`);
       toast('ProducteeV could not sync with To-Do.');
@@ -615,6 +645,8 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
     readActiveNote()
       .then(note => {
         if (note) {
+          digestFailures.delete(note.path);
+          digestUpdatedAt.delete(note.path);
           scheduleNoteDigest();
           DeviceEventEmitter.emit('boxtodo_changed');
         }
@@ -629,11 +661,11 @@ let floatingToggleBusy = false;
 DeviceEventEmitter.addListener('producteev_panel_visibility', visible => {
   panelVisible = visible === true;
 });
-DeviceEventEmitter.addListener('producteev_floating_open', async () => {
+async function openFloatingPanel(menu = false) {
   if (floatingToggleBusy) return;
   floatingToggleBusy = true;
   try {
-    if (panelVisible) {
+    if (panelVisible && !menu) {
       if (await PluginManager.closePluginView() !== true) throw new Error('Could not fold the ProducteeV panel');
       panelVisible = false;
       return;
@@ -644,16 +676,16 @@ DeviceEventEmitter.addListener('producteev_floating_open', async () => {
     }
     if (await PluginManager.showPluginView() !== true) throw new Error('Could not open the ProducteeV panel');
     panelVisible = true;
+    DeviceEventEmitter.emit(menu ? 'producteev_main_menu' : 'producteev_panel_open');
     updateNoteDigests(note.path).catch(reportFloatingError);
-    syncWithTodoApp()
-      .then(() => DeviceEventEmitter.emit('boxtodo_changed'))
-      .catch(reportFloatingError);
   } catch (error) {
     reportFloatingError(error);
   } finally {
     floatingToggleBusy = false;
   }
-});
+}
+DeviceEventEmitter.addListener('producteev_floating_open', () => openFloatingPanel());
+DeviceEventEmitter.addListener('producteev_floating_menu', () => openFloatingPanel(true));
 
 PluginManager.registerPluginLifeListener({
   onMsg(event) {
@@ -691,6 +723,7 @@ PluginManager.registerButton(1, ['NOTE'], {
 PluginManager.registerButtonListener({
   onButtonPress() {
     panelVisible = true;
+    DeviceEventEmitter.emit('producteev_panel_open');
     readActiveNote()
       .then(note => {
         const path = note?.path;
@@ -701,11 +734,5 @@ PluginManager.registerButtonListener({
         blog(`[digest] ${e && e.message}`);
         toast('ProducteeV could not identify the current note.');
       });
-    syncWithTodoApp()
-      .catch(e => {
-        blog(`[sync] ${e && e.message}`);
-        toast('ProducteeV could not sync with To-Do.');
-      })
-      .then(() => DeviceEventEmitter.emit('boxtodo_changed'));
   },
 });

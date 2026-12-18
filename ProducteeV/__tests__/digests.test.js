@@ -1,4 +1,4 @@
-import {createIdleScheduler, referenceIndex, scanCurrentNote, scanNote, summarizePages, summaryLines} from '../src/digests';
+import {createIdleScheduler, referenceIndex, refreshSavedSummary, scanCurrentNote, scanNote, summarizePages, summaryLines} from '../src/digests';
 import {hashGeometry, taskSquareGeometry} from '../src/symbols';
 
 const ok = result => ({success: true, result});
@@ -148,8 +148,8 @@ test('scan reads all pages and recognizes first-style titles from their strokes'
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.headings).toEqual([{page: 0, text: 'Title #42'}]);
-  expect(digest.references.map(r => r.value)).toEqual(['42', '007']);
-  expect(digest.extracts.map(p => p.page)).toEqual([0, 1]);
+  expect(digest.references.map(r => r.value)).toEqual(['007']);
+  expect(digest.extracts.map(p => p.page)).toEqual([1]);
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
   expect(commApi.recognizeElements).toHaveBeenCalledTimes(1);
 });
@@ -246,8 +246,8 @@ test('a failed page read aborts rather than returning an incomplete digest', asy
 test('elements are recycled even when recognition fails', async () => {
   const fileApi = {
     getNoteTotalPageNum: async () => ok(1),
-    getElements: async () => ok([{type: 0, uuid: 'stroke'}]),
-    getTitles: async () => ok([]),
+    getElements: async () => ok([{type: 0, uuid: 'stroke', numInPage: 1}]),
+    getTitles: async () => ok([{style: 1, controlTrailNums: [1]}]),
     getPageSize: async () => ok({width: 100, height: 100}),
   };
   const commApi = {recognizeElements: async () => ({success: false}), recycleElement: jest.fn()};
@@ -255,13 +255,13 @@ test('elements are recycled even when recognition fails', async () => {
   expect(commApi.recycleElement).toHaveBeenCalledWith('stroke');
 });
 
-test('continues indexing later pages when Supernote cannot recognize a drawing', async () => {
-  const drawing = {type: 0, uuid: 'drawing'};
-  const writing = {type: 0, uuid: 'writing'};
+test('continues indexing later pages when targeted headline recognition is unavailable', async () => {
+  const drawing = {type: 0, uuid: 'drawing', numInPage: 1};
+  const writing = {type: 0, uuid: 'writing', numInPage: 1};
   const fileApi = {
     getNoteTotalPageNum: async () => ok(2),
     getElements: async page => ok(page === 0 ? [drawing] : [writing]),
-    getTitles: async () => ok([]),
+    getTitles: async () => ok([{style: 1, controlTrailNums: [1]}]),
     getPageSize: async () => ok({width: 100, height: 100}),
   };
   const commApi = {
@@ -272,20 +272,20 @@ test('continues indexing later pages when Supernote cannot recognize a drawing',
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.pages).toEqual([
-    {page: 0, text: '', recognitionUnavailable: true},
-    {page: 1, text: 'Meeting #123'},
+    {page: 0, text: ''},
+    {page: 1, text: ''},
   ]);
-  expect(digest.references).toMatchObject([{value: '123', count: 1}]);
-  expect(digest.summary.sentences).toContainEqual({page: 1, text: 'Meeting #123'});
-  expect(digest.warnings).toEqual([{page: 0, parts: ['handwriting']}]);
+  expect(digest.headings).toEqual([{page: 1, text: 'Meeting #123'}]);
+  expect(digest.summary.lines).toEqual([]);
+  expect(digest.warnings).toEqual([{page: 0, parts: ['titles']}]);
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
 });
 
 test('marks a null recognition result incomplete and continues to later pages', async () => {
   const fileApi = {
     getNoteTotalPageNum: async () => ok(2),
-    getElements: async page => ok([{type: 0, uuid: String(page)}]),
-    getTitles: async () => ok([]),
+    getElements: async page => ok([{type: 0, uuid: String(page), numInPage: 1}]),
+    getTitles: async () => ok([{style: 1, controlTrailNums: [1]}]),
     getPageSize: async () => ok({width: 100, height: 100}),
   };
   const commApi = {
@@ -293,9 +293,9 @@ test('marks a null recognition result incomplete and continues to later pages', 
     recycleElement: jest.fn(),
   };
   const digest = await scanNote('/test.note', fileApi, commApi);
-  expect(digest.pages[0]).toEqual({page: 0, text: '', recognitionUnavailable: true});
-  expect(digest.warnings).toEqual([{page: 0, parts: ['handwriting']}]);
-  expect(digest.references).toMatchObject([{value: '123'}]);
+  expect(digest.pages[0]).toEqual({page: 0, text: ''});
+  expect(digest.warnings).toEqual([{page: 0, parts: ['titles']}]);
+  expect(digest.headings).toEqual([{page: 1, text: 'Reference #123'}]);
   expect(commApi.recycleElement).toHaveBeenCalledTimes(2);
 });
 
@@ -313,6 +313,44 @@ test('reports unreadable titles and continues to index dates', async () => {
   expect(digest.warnings).toEqual([{page: 0, parts: ['titles']}]);
 });
 
+test('body handwriting never launches OCR or contributes to Summary during index detection', async () => {
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok([{type: 0, uuid: 'body'}]),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1404, height: 1872}),
+  };
+  const commApi = {recognizeElements: jest.fn(async () => { throw new Error('OCR must not run'); }), recycleElement: jest.fn()};
+  const index = await scanNote('/note.note', fileApi, commApi);
+  expect(commApi.recognizeElements).not.toHaveBeenCalled();
+  expect(index.summary.lines).toEqual([]);
+});
+
+test('Summary uses only saved Supernote OCR and preserves English, French and page provenance', async () => {
+  const savedOcr = {readPages: jest.fn(async () => [
+    {page: 0, text: 'Project delivery requires careful planning.'},
+    {page: 1, text: 'La réunion présente les décisions du projet.'},
+    {page: 2, text: ''},
+  ])};
+  const native = {noteRevision: jest.fn(async () => 'same')};
+  const save = jest.fn();
+  const publish = jest.fn();
+  const summary = await refreshSavedSummary('/note.note', savedOcr, native, jest.fn(), save, publish);
+  expect(summary.sentences).toEqual([
+    {page: 0, text: 'Project delivery requires careful planning.'},
+    {page: 1, text: 'La réunion présente les décisions du projet.'},
+  ]);
+  expect(save).toHaveBeenCalledWith('/note.note', summary, 'same');
+  expect(publish).toHaveBeenCalledWith(summary);
+});
+
+test('a changed note or failed saved-OCR read never publishes a stale Summary', async () => {
+  const save = jest.fn();
+  const publish = jest.fn();
+  const savedOcr = {readPages: async () => [{page: 0, text: 'Old OCR'}]};
+  const native = {noteRevision: jest.fn().mockResolvedValueOnce('old').mockResolvedValueOnce('new')};
+  await expect(refreshSavedSummary('/note.note', savedOcr, native, jest.fn(), save, publish)).rejects.toThrow('changed');
+  expect(save).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+});
 function currentNoteFixture() {
   const fileApi = {
     getNoteTotalPageNum: jest.fn(async () => ok(1)),

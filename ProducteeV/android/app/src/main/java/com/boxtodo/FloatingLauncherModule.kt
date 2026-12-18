@@ -27,6 +27,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.LinearLayout
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
@@ -58,7 +59,7 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
     private var resumedNote: WeakReference<Activity>? = null
     private var panelOwner: WeakReference<Activity>? = null
     private var manager: WindowManager? = null
-    private var icon: LauncherView? = null
+    private var icon: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var bounds = LauncherBounds(0, 0, 1, 1)
 
@@ -202,7 +203,12 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         panelOwner = note?.let { WeakReference(it) }
         try {
             updateGeometry()
-            val view = LauncherView(note ?: host)
+            val view = LinearLayout(note ?: host).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundColor(Color.WHITE)
+                addView(LauncherView(context, true), LinearLayout.LayoutParams(lp.height, lp.height))
+                addView(LauncherView(context, false), LinearLayout.LayoutParams(lp.height, lp.height))
+            }
             icon = view
             wm.addView(view, lp)
             // Event-driven bounds updates, no timer or display polling.
@@ -291,13 +297,13 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         val size = min(
             // Notes toolbar buttons are 103 pixels high at the Nomad's 300 dpi.
             (55 * host.resources.displayMetrics.density).roundToInt(),
-            min(bounds.right - bounds.left, bounds.bottom - bounds.top).coerceAtLeast(1)
+            min((bounds.right - bounds.left) / 2, bounds.bottom - bounds.top).coerceAtLeast(1)
         ).coerceAtLeast(1)
         params?.apply {
-            width = size
+            width = size * 2
             height = size
             val anchor = bounds.bottomRight(size)
-            x = anchor.first
+            x = anchor.first - size
             y = anchor.second
         }
     }
@@ -306,6 +312,11 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         val lp = params ?: return
         val old = listOf(lp.x, lp.y, lp.width, lp.height)
         updateGeometry()
+        icon?.let { bar ->
+            for (i in 0 until bar.childCount) {
+                bar.getChildAt(i).layoutParams = LinearLayout.LayoutParams(lp.height, lp.height)
+            }
+        }
         if (old != listOf(lp.x, lp.y, lp.width, lp.height)) updateWindow()
     }
 
@@ -378,14 +389,14 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
         super.invalidate()
     }
 
-    private inner class LauncherView(context: Context) : View(context) {
+    private inner class LauncherView(context: Context, private val menu: Boolean) : View(context) {
         private val paint = Paint().apply { color = Color.BLACK; strokeWidth = 2f }
         private val check = Path()
         private val gesture = LauncherGesture(ViewConfiguration.get(context).scaledTouchSlop)
         private var pointer = -1
 
         init {
-            contentDescription = "Open ProducteeV"
+            contentDescription = if (menu) "Main menu" else "Open ProducteeV"
             isClickable = true
             isFocusable = true
             setBackgroundColor(Color.WHITE)
@@ -401,6 +412,22 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
             canvas.drawRect(.5f, .5f, width - .5f, height - .5f, paint)
             val saved = canvas.save()
             canvas.scale(width / 256f, height / 256f)
+            if (menu) {
+                paint.strokeWidth = 9f
+                check.reset()
+                for (i in 0 until 32) {
+                    val angle = i * Math.PI / 16
+                    val radius = if (i % 4 == 0 || i % 4 == 3) 98.0 else 77.0
+                    val x = (128 + radius * kotlin.math.cos(angle)).toFloat()
+                    val y = (128 + radius * kotlin.math.sin(angle)).toFloat()
+                    if (i == 0) check.moveTo(x, y) else check.lineTo(x, y)
+                }
+                check.close()
+                canvas.drawPath(check, paint)
+                canvas.drawCircle(128f, 128f, 33f, paint)
+                canvas.restoreToCount(saved)
+                return
+            }
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 10f
             check.reset()
@@ -438,9 +465,9 @@ class FloatingLauncherModule(private val react: ReactApplicationContext) :
 
         override fun performClick(): Boolean {
             super.performClick()
-            if (!invalidated && icon === this && react.hasActiveReactInstance()) {
+            if (!invalidated && parent === icon && react.hasActiveReactInstance()) {
                 react.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit("producteev_floating_open", null)
+                    .emit(if (menu) "producteev_floating_menu" else "producteev_floating_open", null)
             }
             return true
         }

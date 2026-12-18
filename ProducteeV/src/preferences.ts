@@ -1,6 +1,6 @@
 import {NativeModules} from 'react-native';
 
-export type PanelView = 'home' | 'tasks' | 'references' | 'summary' | 'dates';
+export type PanelView = 'home' | 'tasks' | 'dates' | 'references' | 'summary';
 
 const path = '/storage/emulated/0/MyStyle/producteev-preferences.json';
 const storage: {
@@ -13,7 +13,7 @@ export async function loadLastFeature(): Promise<PanelView> {
   await writes;
   const text = await storage.readText(path);
   if (text === null) {
-    return 'home';
+    return 'tasks';
   }
   const saved: unknown = JSON.parse(text);
   if (saved && typeof saved === 'object' && 'lastFeature' in saved) {

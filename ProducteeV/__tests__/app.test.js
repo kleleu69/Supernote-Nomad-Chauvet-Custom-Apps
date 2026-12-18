@@ -2,7 +2,7 @@ import React from 'react';
 import {act, create} from 'react-test-renderer';
 import App from '../App';
 import {openNotePage} from '../src/navigation';
-import {loadDigests} from '../src/digestStore';
+import {loadDigests, loadScanCheckpoint} from '../src/digestStore';
 import {Alert, DeviceEventEmitter, NativeModules} from 'react-native';
 import {PluginCommAPI, PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from '../src/store';
@@ -45,6 +45,8 @@ jest.mock('../src/store', () => ({
 }));
 jest.mock('../src/digestStore', () => ({
   loadDigests: jest.fn(),
+  loadScanCheckpoint: jest.fn(async () => null),
+  loadNoteSummary: jest.fn(async path => ({summary: (await require('../src/digestStore').loadDigests())[path]?.summary})),
   confirmPossibleDate: jest.fn(),
   removeDateConfirmation: jest.fn(),
 }));
@@ -62,6 +64,7 @@ beforeEach(() => {
   NativeModules.FloatingLauncher.getNoteContext.mockResolvedValue({active: true, revision: 1});
   PluginCommAPI.getCurrentFilePath.mockResolvedValue({success: true, result: '/note.note'});
   loadState.mockResolvedValue({tasks: []});
+  loadScanCheckpoint.mockResolvedValue(null);
   loadDigests.mockResolvedValue({
     '/note.note': {
       updated: 1,
@@ -122,6 +125,10 @@ async function mount() {
 }
 
 async function press(label) {
+  if (label === 'Main menu') {
+    await act(async () => renderer.root.findByProps({accessibilityLabel: label}).props.onPress());
+    return;
+  }
   const text = renderer.root.findAllByType('Text').find(item => item.props.children === label);
   expect(text).toBeDefined();
   await act(async () => text.parent.props.onPress());
@@ -133,6 +140,10 @@ test('right-side navigation stays available and reference links open the origina
   expect(renderer.root.findAllByType('Text').some(item =>
     JSON.stringify(item.props.children).includes('Specification'))).toBe(true);
   const pageLink = renderer.root.findByProps({accessibilityLabel: 'Open page 3'});
+  const rows = renderer.root.findAllByType('View').filter(item => item.props.style?.borderTopWidth && item.props.style?.flexDirection === 'row');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].props.style.paddingVertical).toBe(8);
+  expect(rows[0].findAllByType('Text')[0].props.style.fontSize).toBe(20);
   expect(pageLink.findByType('Image').props.source.uri).toBe('data:image/png;base64,page-icon');
   await act(async () => pageLink.props.onPress());
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 2);
@@ -141,7 +152,21 @@ test('right-side navigation stays available and reference links open the origina
   expect(renderer.root.findAllByType('Text').some(item => item.props.children === 'Review OCR')).toBe(false);
 });
 
-test('summary measures wrapping into no more than thirty 11-physical-pixel rows with page links', async () => {
+test('completed pages self-refresh References while scanning without waiting for the whole note', async () => {
+  await mount();
+  await press('References');
+  loadScanCheckpoint.mockResolvedValue({
+    checkpointVersion: 1, indexVersion: 4, totalPages: 2,
+    pages: [{page: 0, text: 'New reference #009'}], headings: [], dateLines: [], dateTitles: [], referenceLines: [], warnings: [],
+  });
+  const refresh = DeviceEventEmitter.addListener.mock.calls.find(call => call[0] === 'boxtodo_changed')[1];
+  await act(async () => refresh());
+  expect(renderer.root.findByProps({accessibilityLabel: 'Open page 1'})).toBeDefined();
+  expect(renderer.root.findAllByType('Text').map(item => React.Children.toArray(item.props.children).join('')).join(' '))
+    .toContain('Indexing in progress; showing completed pages.');
+});
+
+test('Summary wraps at most thirty rows using the Tasks title font and readable page links', async () => {
   loadDigests.mockResolvedValue({
     '/note.note': {
       updated: 1, references: [],
@@ -149,7 +174,7 @@ test('summary measures wrapping into no more than thirty 11-physical-pixel rows 
     },
   });
   await mount();
-  await press('Note overview');
+  await press('Summary');
   const container = renderer.root.findAllByType('View').find(item => item.props.onLayout);
   await act(async () => container.props.onLayout({nativeEvent: {layout: {width: 200}}}));
   const measured = renderer.root.findAllByType('Text').filter(item => item.props.onTextLayout);
@@ -164,7 +189,10 @@ test('summary measures wrapping into no more than thirty 11-physical-pixel rows 
   for (const link of links) {
     let row = link.parent;
     while (row.type !== 'View') row = row.parent;
-    expect(row.props.style.height * 2).toBe(11);
+    expect(row.props.style.minHeight).toBe(32);
+    const text = row.findAllByType('Text')[0];
+    expect(text.props.style[0].fontSize).toBe(20);
+    expect(text.props.style[0].lineHeight).toBe(26);
   }
   await act(async () => links[0].props.onPress());
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 0);
@@ -172,6 +200,7 @@ test('summary measures wrapping into no more than thirty 11-physical-pixel rows 
 
 test('main menu explains features without a release label or Close button, with a fallback only when the shortcut is hidden', async () => {
   await mount();
+  await press('Main menu');
   const text = renderer.root.findAllByType('Text').map(item => item.props.children).join(' ');
   expect(text).toContain('Project specification #007');
   expect(text).toContain('30 lines');
@@ -212,6 +241,7 @@ test('indexed task actions use accessible inline icons and still complete the ta
 
 test('floating icon can be switched on and off and reads saved state when the panel reopens', async () => {
   await mount();
+  await press('Main menu');
   await press('Floating icon: Off');
   expect(NativeModules.FloatingLauncher.show).toHaveBeenCalledTimes(1);
   await press('Floating icon: On');
@@ -220,6 +250,9 @@ test('floating icon can be switched on and off and reads saved state when the pa
   renderer = undefined;
   NativeModules.FloatingLauncher.isEnabled.mockResolvedValue(true);
   await mount();
+  await act(async () => {
+    DeviceEventEmitter.addListener.mock.calls.filter(call => call[0] === 'producteev_main_menu').at(-1)[1]();
+  });
   await press('Floating icon: On');
   expect(NativeModules.FloatingLauncher.hide).toHaveBeenCalledTimes(2);
 });
@@ -255,10 +288,15 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 19);
 });
 
-test('saved feature is restored on mount and selections from the sidebar and main menu are remembered', async () => {
+test('Tasks opens first regardless of the previous feature, with ordered navigation and gear menu', async () => {
   loadLastFeature.mockResolvedValue('references');
   await mount();
-  expect(renderer.root.findByProps({accessibilityLabel: 'Open page 3'})).toBeDefined();
+  expect(loadLastFeature).not.toHaveBeenCalled();
+  expect(renderer.root.findAllByProps({accessibilityLabel: 'Open page 3'})).toHaveLength(0);
+  const labels = renderer.root.findAllByType('Text').map(item => item.props.children);
+  expect(labels.filter(label => ['Tasks', 'Recent dates', 'References', 'Summary'].includes(label)))
+    .toEqual(['Tasks', 'Recent dates', 'References', 'Summary']);
+  expect(renderer.root.findAllByType('Text').some(item => String(item.props.children).startsWith('Floating icon:'))).toBe(false);
   await press('Recent dates');
   expect(saveLastFeature).toHaveBeenLastCalledWith('dates');
   await press('Main menu');
@@ -287,6 +325,7 @@ test('preference write failures are visible while the selected feature remains u
 test('floating icon requests permission before showing and reports native failures', async () => {
   NativeModules.FloatingLauncher.canShow.mockResolvedValueOnce(false);
   await mount();
+  await press('Main menu');
   await press('Floating icon: Off');
   expect(NativeModules.FloatingLauncher.requestPermission).toHaveBeenCalledTimes(1);
   expect(NativeModules.FloatingLauncher.show).not.toHaveBeenCalled();

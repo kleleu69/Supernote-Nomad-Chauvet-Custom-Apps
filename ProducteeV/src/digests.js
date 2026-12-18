@@ -185,7 +185,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
       page: page.page,
       text: page.text.replace(/\s+/g, ' ').slice(0, 240),
     })),
-    summary: summarizePages(pages),
+    summary: summarizePages(digest.summaryPages || pages),
   };
 }
 
@@ -280,9 +280,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
         [square.element, ...square.changes.map(change => change.element)])]);
       strokes = strokes.filter(stroke => !outlines.has(stroke) && !symbolParts.has(stroke));
-      const handwriting = await recognise(strokes, 'handwriting');
-      const text = [...textBoxes, handwriting || ''].join('\n').trim();
-      pages.push({page, text, ...(handwriting === null ? {recognitionUnavailable: true} : {})});
+      pages.push({page, text: textBoxes.join('\n').trim()});
       const datesToStraighten = [];
       const positioned = elements.filter(element => element && !outlines.has(element) && !symbolParts.has(element))
         .map(element => ({element, box: bounds(element)})).filter(item => item.box);
@@ -304,33 +302,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         await flush();
         return parts.join(' ').trim();
       };
-      for (const hash of symbols.hashes) {
-        const inline = positioned.filter(item => {
-          const cy = (item.box.y1 + item.box.y2) / 2;
-          return cy >= hash.box.y1 - 15 && cy <= hash.box.y2 + 15;
-        });
-        const label = await readEntries(inline.filter(item => item.box.x2 < hash.box.x1 - 3), 'references');
-        if (!label) continue;
-        const right = inline.filter(item => item.box.x1 > hash.box.x2);
-        const nearby = right.length && Math.min(...right.map(item => item.box.x1)) - hash.box.x2 < 100;
-        const recognizedRight = nearby ? await readEntries(right, 'references') : '';
-        const number = /^(\d{1,20})(?![\d\w])/.exec(recognizedRight);
-        if (nearby && !number) continue;
-        const suffix = number?.[1] || '';
-        referenceLines.push({page, text: `${label} #${suffix}`});
-      }
-      for (const rectangle of rectangles) {
-        const {box} = rectangle;
-        const inside = positioned.filter(item =>
-          item.box.x1 >= box.x1 && item.box.x2 <= box.x2 &&
-          item.box.y1 >= box.y1 && item.box.y2 <= box.y2);
-        const dateText = await readEntries(inside, 'boxed dates');
-        if (dateText) {
-          linesForDates.push({page, y: box.y1, text: dateText, boxed: true});
-          if (dateFromLine(dateText, true) && rectangle.element.type === 0 &&
-              !rectangle.element.title && !rectangle.element.link) datesToStraighten.push(rectangle);
-        }
-      }
+      if ((symbols.hashes.length || symbols.squares.length) && onSymbols) await onSymbols(page, symbols);
       for (const title of titles.filter(item => item && item.style >= 1 && item.style <= 4)) {
         const nums = new Set(title.controlTrailNums || []);
         let titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
@@ -357,8 +329,34 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         if (title.style === 1) headings.push({page, text: titleText});
         if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: titleText});
       }
+      for (const rectangle of rectangles) {
+        const {box} = rectangle;
+        const inside = positioned.filter(item =>
+          item.box.x1 >= box.x1 && item.box.x2 <= box.x2 &&
+          item.box.y1 >= box.y1 && item.box.y2 <= box.y2);
+        const dateText = await readEntries(inside, 'boxed dates');
+        if (dateText) {
+          linesForDates.push({page, y: box.y1, text: dateText, boxed: true});
+          if (dateFromLine(dateText, true) && rectangle.element.type === 0 &&
+              !rectangle.element.title && !rectangle.element.link) datesToStraighten.push(rectangle);
+        }
+      }
       if (datesToStraighten.length && onDateRectangles) await onDateRectangles(page, datesToStraighten);
-      if ((symbols.hashes.length || symbols.squares.length) && onSymbols) await onSymbols(page, symbols);
+      for (const hash of symbols.hashes) {
+        const inline = positioned.filter(item => {
+          const cy = (item.box.y1 + item.box.y2) / 2;
+          return cy >= hash.box.y1 - 15 && cy <= hash.box.y2 + 15;
+        });
+        const label = await readEntries(inline.filter(item => item.box.x2 < hash.box.x1 - 3), 'references');
+        if (!label) continue;
+        const right = inline.filter(item => item.box.x1 > hash.box.x2);
+        const nearby = right.length && Math.min(...right.map(item => item.box.x1)) - hash.box.x2 < 100;
+        const recognizedRight = nearby ? await readEntries(right, 'references') : '';
+        const number = /^(\d{1,20})(?![\d\w])/.exec(recognizedRight);
+        if (nearby && !number) continue;
+        const suffix = number?.[1] || '';
+        referenceLines.push({page, text: `${label} #${suffix}`});
+      }
     } finally {
       for (const element of elements) {
         if (element?.uuid) commApi.recycleElement(element.uuid);
@@ -371,8 +369,25 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   return deriveDigest({
     updated: Date.now(),
     indexVersion: 4,
+    summaryPages: [],
     ...state(),
   });
+}
+
+export async function refreshSavedSummary(path, savedOcr, native, assertCurrent, storeSummary, onSummary) {
+  await assertCurrent();
+  const revision = await native.noteRevision(path);
+  const pages = await savedOcr.readPages(path);
+  if (!Array.isArray(pages) || !pages.every((page, i) => page?.page === i && typeof page.text === 'string')) {
+    throw new Error('Invalid saved Supernote OCR pages');
+  }
+  await assertCurrent();
+  if (revision !== await native.noteRevision(path)) throw new Error('The note changed while reading saved OCR');
+  const summary = summarizePages(pages);
+  await storeSummary(path, summary, revision);
+  await assertCurrent();
+  await onSummary(summary);
+  return summary;
 }
 
 export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0} = {}) {

@@ -1,4 +1,4 @@
-# ProducteeV 1.4.3 - InkHub submission
+# ProducteeV 1.4.4 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.3
-- **Build:** 27, Release
+- **Version:** 1.4.4
+- **Build:** 30, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.3.snplg`
+- **Plugin package:** `ProducteeV-1.4.4.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -37,16 +37,33 @@ ProducteeV brings four practical views to your Supernote Nomad:
   straightens recognized date borders and pairs dates with the latest preceding
   Supernote headline, including headlines on earlier pages. Up to 15 newest
   dates fit on one screen.
-- **Note overview and native Digest:** An offline extractive summarizer selects
-  up to 30 lines from recognized text. Each indexed note with a nonempty
-  overview gets one automatically updated entry in Supernote's Digest app,
+- **Summary and native Digest:** An offline extractive summarizer selects
+  up to 30 lines from OCR already saved by Supernote, without running new page
+  recognition. Summary uses the Tasks font size. Each note with a nonempty
+  Summary gets one automatically updated entry in Supernote's Digest app,
   rather than another duplicate each time.
 
 Inline page icons return to the original pages from the plugin. A square
-shortcut at the bottom right folds and unfolds the panel, and ProducteeV
-remembers the last feature you opened. Unchanged notes reuse their saved index.
+shortcut at the bottom right folds and unfolds the panel. The gear immediately
+to its left opens Main menu, which contains the Floating icon option.
+ProducteeV opens on Tasks. Navigation follows Tasks, Recent dates, References,
+Summary. Features refresh in that order without opening their tabs.
+Unchanged notes reuse their saved index and interrupted scans resume.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.4
+
+- References use compact Tasks-style rows with inline source-page icons.
+- Note overview is renamed Summary, with the same readable font size as Tasks.
+- Summary reads saved Supernote OCR only, separately from detection; no full-page
+  OCR requests and no loss of indexing results when Summary generation fails.
+- Event-driven refresh order: Tasks, Recent dates, References, Summary.
+- Completed-page dates and references update while indexing continues.
+- Gear shortcut beside ProducteeV opens Main menu; Floating icon moves there.
+- Every panel opening starts on Tasks.
+- Foreground recovery clears failed-revision blocks after delayed notifications.
+  Reopening ProducteeV resumes retained checkpoints without resetting the index.
 
 ### What's new in 1.4.3
 
@@ -136,7 +153,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.3.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.4.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

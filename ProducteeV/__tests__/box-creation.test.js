@@ -30,7 +30,8 @@ jest.mock('react-native', () => ({
     emit: jest.fn(),
   },
   Image: {resolveAssetSource: () => ({uri: 'icon'})},
-  NativeModules: {BoxTodoNative: mockNative, FloatingLauncher: mockFloating},
+  NativeModules: {BoxTodoNative: mockNative, FloatingLauncher: mockFloating,
+    SavedOcr: {readPages: jest.fn(async () => [{page: 0, text: 'Saved OCR summary'}])}},
   ToastAndroid: {LONG: 1, show: jest.fn()},
   TurboModuleRegistry: {get: () => ({recycleElement: jest.fn()})},
 }));
@@ -52,10 +53,12 @@ jest.mock('../src/digests', () => ({
     return schedule;
   },
   scanCurrentNote: mockScanDigest,
+  refreshSavedSummary: jest.requireActual('../src/digests').refreshSavedSummary,
 }));
 jest.mock('../src/digestStore', () => ({
   saveDigest: mockSaveDigest, loadDigests: async () => ({}),
   loadScanCheckpoint: async () => null, saveScanCheckpoint: jest.fn(),
+  saveNoteSummary: jest.fn(async () => {}),
 }));
 jest.mock('../src/nativeDigests', () => ({syncNativeDigest: mockSyncNativeDigest}));
 jest.mock('sn-plugin-lib', () => ({
@@ -209,6 +212,7 @@ test('indexing reconciles the resized tracked square and completes its existing 
   const normalized = {x1: 496, y1: 696, x2: 544, y2: 744};
   mockState.tasks = [{taskId: 'checked-task', title: 'Task', path: '/Note/test.note', page0: 0, box, status: 'open'}];
   mockNative.completeTask.mockClear();
+  mockNative.getTasks.mockResolvedValueOnce([{taskId: 'checked-task', status: 'needsAction'}]);
   mockScanDigest.mockImplementationOnce(async (...args) => {
     await args[9](0, [{originalBox: box, box: normalized, checked: true}]);
     return {};
@@ -221,6 +225,7 @@ test('indexing reconciles the resized tracked square and completes its existing 
     }
     expect(mockNative.completeTask).toHaveBeenCalledWith('checked-task');
     expect(mockState.tasks[0]).toMatchObject({box: normalized, status: 'done'});
+    await new Promise(resolve => setTimeout(resolve, 20));
   } finally {
     mockState.tasks = previous;
   }
@@ -232,17 +237,18 @@ test('a native Digest failure is explicit without losing the successfully saved 
   mockSyncNativeDigest.mockRejectedValueOnce(new Error('Digest permission denied'));
   mockScanDigest.mockResolvedValueOnce(digest);
   const savedBefore = mockSaveDigest.mock.calls.length;
+  const exportedBefore = mockSyncNativeDigest.mock.calls.length;
   mockEvents.producteev_refresh_digest('/Note/test.note');
-  for (let i = 0; i < 30 && mockSyncNativeDigest.mock.calls.length === 0; i++) {
+  for (let i = 0; i < 30 && mockSyncNativeDigest.mock.calls.length === exportedBefore; i++) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   expect(mockSaveDigest.mock.calls.length).toBe(savedBefore + 1);
-  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', ['Note overview']);
+  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', ['Saved OCR summary']);
   expect(ToastAndroid.show).toHaveBeenCalledWith(
-    'Note indexed; native Digest update failed: Digest permission denied', ToastAndroid.LONG,
+    'Summary update failed: Digest permission denied', ToastAndroid.LONG,
   );
   expect(mockSaveDigest.mock.invocationCallOrder[savedBefore])
-    .toBeLessThan(mockSyncNativeDigest.mock.invocationCallOrder[0]);
+    .toBeLessThan(mockSyncNativeDigest.mock.invocationCallOrder[exportedBefore]);
 });
 
 test('floating taps unfold and fold the panel without hiding the launcher', async () => {
@@ -360,4 +366,61 @@ test('an SDK failure during foreground loss does not block resuming the same rev
   mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
+});
+
+test('returning to Notes retries a saved checkpoint when the SDK failure preceded every foreground notification', async () => {
+  const before = mockScanDigest.mock.calls.length;
+  mockScanDigest.mockRejectedValueOnce(new Error('This app is not allowed to use this API'));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  mockFloating.getNoteContext.mockResolvedValue({active: true, revision: 8});
+  mockEvents.producteev_note_scope({active: true, revision: 8});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
+});
+
+test('a detection failure still updates Summary from saved OCR, and an OCR read failure cannot lose a completed index', async () => {
+  const {NativeModules, ToastAndroid} = require('react-native');
+  const exported = mockSyncNativeDigest.mock.calls.length;
+  mockScanDigest.mockRejectedValueOnce(new Error('Page detection failed'));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
+  const saved = mockSaveDigest.mock.calls.length;
+  NativeModules.SavedOcr.readPages.mockRejectedValueOnce(new Error('Invalid saved OCR'));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockSaveDigest).toHaveBeenCalledTimes(saved + 1);
+  expect(ToastAndroid.show).toHaveBeenCalledWith('Summary update failed: Invalid saved OCR', ToastAndroid.LONG);
+});
+
+test('the floating gear opens Main menu without folding, and the plugin shortcut opens Tasks', async () => {
+  const {DeviceEventEmitter} = require('react-native');
+  mockEvents.producteev_panel_visibility(true);
+  await mockEvents.producteev_floating_menu();
+  expect(DeviceEventEmitter.emit).toHaveBeenCalledWith('producteev_main_menu');
+  mockEvents.producteev_panel_visibility(false);
+  await mockEvents.producteev_floating_open();
+  expect(DeviceEventEmitter.emit).toHaveBeenCalledWith('producteev_panel_open');
+});
+
+test('Summary refreshes after the first durable dates/references checkpoint without waiting for the entire scan', async () => {
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const exported = mockSyncNativeDigest.mock.calls.length;
+  const saved = mockSaveDigest.mock.calls.length;
+  let finish;
+  mockScanDigest.mockImplementationOnce(async (...args) => {
+    await args[12].onCheckpoint({pages: [{page: 0, text: ''}]});
+    return new Promise(resolve => { finish = resolve; });
+  });
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
+  expect(mockSaveDigest).toHaveBeenCalledTimes(saved);
+  finish({});
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockSaveDigest).toHaveBeenCalledTimes(saved + 1);
+  expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
 });

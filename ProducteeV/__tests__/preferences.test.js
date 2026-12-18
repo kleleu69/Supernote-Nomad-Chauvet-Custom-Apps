@@ -20,7 +20,7 @@ beforeEach(() => {
 
 test('last feature survives a plugin restart without changing tasks or indexes', async () => {
   const preferences = require('../src/preferences');
-  expect(await preferences.loadLastFeature()).toBe('home');
+  expect(await preferences.loadLastFeature()).toBe('tasks');
   await preferences.saveLastFeature('references');
   jest.resetModules();
   expect(await require('../src/preferences').loadLastFeature()).toBe('references');

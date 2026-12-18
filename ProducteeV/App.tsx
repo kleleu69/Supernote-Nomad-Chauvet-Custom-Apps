@@ -4,9 +4,10 @@ import {PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from './src/store';
 import {counts, noteName, openTasks} from './src/geometry';
 import {completeTrackedTask, formatTasksForShare} from './src/tasks';
-import {loadDigests} from './src/digestStore';
+import {loadDigests, loadScanCheckpoint, loadNoteSummary} from './src/digestStore';
+import {deriveDigest} from './src/digests';
 import {openNotePage} from './src/navigation';
-import {loadLastFeature, PanelView, saveLastFeature} from './src/preferences';
+import {PanelView, saveLastFeature} from './src/preferences';
 import {assertActiveNote, getActiveNote, NoteContextChangedError} from './src/noteContext';
 
 const {BoxTodoNative} = NativeModules;
@@ -21,7 +22,7 @@ type FloatingLauncherModule = {
 
 const floatingLauncher: FloatingLauncherModule | undefined = NativeModules.FloatingLauncher;
 const physicalPixel = 1 / PixelRatio.get();
-const summaryLinkWidth = 22 * physicalPixel;
+const summaryLinkWidth = 32;
 type ActionIcons = {page: string; todo: string};
 const ActionIconsContext = createContext<ActionIcons | null>(null);
 const actionIconsModule: {getIcons: () => Promise<ActionIcons>} | undefined = NativeModules.ActionIcons;
@@ -33,16 +34,16 @@ const features: {key: Feature; title: string; description: string}[] = [
     description: 'Draw a small square to the right of handwriting to create a To-Do due in seven days. Indexing tidies empty and ticked boxes into matching 48-pixel squares. Tick a tracked box to complete it. Use the page icon for its note, the To-Do app icon for To-Do, and ✓ to mark it done.',
   },
   {
+    key: 'dates', title: 'Recent dates',
+    description: 'Draw a rectangle around a date. Recognized date-only boxes are straightened into real rectangles. Browse up to 15 dates, newest first, with the last preceding Supernote title, including titles on earlier pages. Tap the page icon for the source.',
+  },
+  {
     key: 'references', title: 'References',
     description: 'Write reference text followed by #, such as AA7892-5 #. Numbered markers such as Project specification #007 also work. Handwritten hash marks are straightened. Tap the page icon to open the source page.',
   },
   {
-    key: 'summary', title: 'Note overview',
-    description: 'A small offline extractive AI selects up to 30 lines from recognized English or French text and keeps an entry in the Supernote Digest app. OCR uses the language configured on your Supernote. Tap the page icon beside a line to return to its page.',
-  },
-  {
-    key: 'dates', title: 'Recent dates',
-    description: 'Draw a rectangle around a date. Recognized date-only boxes are straightened into real rectangles. Browse up to 15 dates, newest first, with the last preceding Supernote title, including titles on earlier pages. Tap the page icon for the source.',
+    key: 'summary', title: 'Summary',
+    description: 'An offline extractive summarizer selects up to 30 lines from OCR already saved by Supernote, in English or French. It does not run handwriting recognition. Recognize pages in Notes first. The summary also updates your native Digest.',
   },
 ];
 
@@ -62,6 +63,7 @@ type Digest = {
   references: {value: string; count: number; pages: {page: number; count: number; text?: string; markerOnly?: boolean}[]}[];
   warnings?: {page: number; parts: string[]}[];
   summary?: {lines?: {page: number; text: string}[]; limited: boolean};
+  partial?: boolean;
   recentDates?: {date: string; title: string; page: number}[];
 };
 
@@ -171,9 +173,9 @@ function RecentDateRows({digest, onOpen}: {digest: Digest; onOpen: (page: number
 export default function App(): React.JSX.Element {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [summary, setSummary] = useState({open: 0, overdue: 0});
-  const [view, setView] = useState<PanelView>('home');
-  const selectedView = useRef(false);
+  const [view, setView] = useState<PanelView>('tasks');
   const refreshVersion = useRef(0);
+  const pathRef = useRef('');
   const [currentPath, setCurrentPath] = useState('');
   const [digest, setDigest] = useState<Digest | null>(null);
   const [indexProgress, setIndexProgress] = useState<{path: string; page: number; total: number} | null>(null);
@@ -189,7 +191,6 @@ export default function App(): React.JSX.Element {
     DeviceEventEmitter.emit('producteev_panel_visibility', false);
   }, []);
   const selectView = (next: PanelView) => {
-    selectedView.current = true;
     setView(next);
     saveLastFeature(next).catch(error => Alert.alert('ProducteeV', `Could not remember feature: ${String(error)}`));
   };
@@ -212,42 +213,36 @@ export default function App(): React.JSX.Element {
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    loadLastFeature()
-      .then(saved => {
-        if (active && !selectedView.current) {
-          setView(saved);
-        }
-      })
-      .catch(error => {
-        if (active) {
-          Alert.alert('ProducteeV', `Could not restore feature: ${String(error)}`);
-        }
-      });
-    return () => { active = false; };
-  }, []);
-
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
     try {
       const note = await getActiveNote();
       if (version !== refreshVersion.current) return;
       setCurrentPath(note?.path || '');
-      setDigest(null);
-      setTasks([]);
-      setSummary({open: 0, overdue: 0});
+      if (pathRef.current !== (note?.path || '')) {
+        pathRef.current = note?.path || '';
+        setDigest(null);
+        setTasks([]);
+        setSummary({open: 0, overdue: 0});
+      }
       if (!note) return;
       const s = await loadState();
       const now = Date.now();
       const scoped = {...s, tasks: s.tasks.filter((task: Task) => task.path === note.path)};
       const digests = await loadDigests();
+      const checkpoint = await loadScanCheckpoint(note.path);
+      const savedSummary = await loadNoteSummary(note.path);
       await assertActiveNote(note);
       if (version !== refreshVersion.current) return;
       setTasks((openTasks(scoped) as Task[]).slice().sort((a, b) => a.due - b.due));
       const c = counts(scoped, now);
       setSummary({open: c.open, overdue: c.overdue});
-      setDigest(digests[note.path] || null);
+      const indexed = digests[note.path];
+      setDigest(indexed || checkpoint || savedSummary ? {
+        ...(checkpoint ? deriveDigest({...checkpoint, updated: 0, summaryPages: []}) : indexed || {updated: 0, references: []}),
+        partial: !!checkpoint,
+        summary: savedSummary?.summary,
+      } : null);
     } catch (error) {
       if (version !== refreshVersion.current) return;
       setCurrentPath('');
@@ -266,11 +261,15 @@ export default function App(): React.JSX.Element {
     const sub = DeviceEventEmitter.addListener('boxtodo_changed', refresh);
     const contextSub = DeviceEventEmitter.addListener('producteev_active_note_changed', refresh);
     const progressSub = DeviceEventEmitter.addListener('producteev_index_progress', setIndexProgress);
+    const menuSub = DeviceEventEmitter.addListener('producteev_main_menu', () => setView('home'));
+    const openSub = DeviceEventEmitter.addListener('producteev_panel_open', () => setView('tasks'));
     return () => {
       sub.remove();
       contextSub.remove();
       refreshVersion.current += 1;
       progressSub.remove();
+      menuSub.remove();
+      openSub.remove();
       DeviceEventEmitter.emit('producteev_panel_visibility', false);
     };
   }, [refresh]);
@@ -407,13 +406,18 @@ export default function App(): React.JSX.Element {
       <Text style={styles.sub}>
         {summary.open} task(s) ongoing{summary.overdue ? ` · ${summary.overdue} overdue` : ''}
       </Text>
+      {indexProgress?.path === currentPath ? (
+        <Text style={styles.hint}>Refreshing: {indexProgress.page} / {indexProgress.total} pages · Summary last</Text>
+      ) : null}
       <View style={styles.body}>
         <ScrollView style={styles.list} scrollEnabled={view !== 'dates'}
           contentContainerStyle={view === 'dates' ? styles.dateContent : undefined}>
           {view === 'home' ? (
             <View>
               <Text style={styles.rowTitle}>Main menu</Text>
-              <Text style={styles.hint}>Choose a feature below or use the right-hand menu. Your last feature is remembered.</Text>
+              <Text style={styles.hint}>Features refresh in order: Tasks, Recent dates, References, Summary. ProducteeV opens on Tasks.</Text>
+              <Btn label={`Floating icon${floatingEnabled === null ? '' : floatingEnabled ? ': On' : ': Off'}`}
+                onPress={toggleFloating} />
               {features.map(feature => (
                 <Pressable key={feature.key} accessibilityRole="button" accessibilityLabel={`Open ${feature.title}`}
                   style={styles.featureCard} onPress={() => selectView(feature.key)}>
@@ -424,8 +428,9 @@ export default function App(): React.JSX.Element {
               <View style={styles.featureCard}>
                 <Text style={styles.rowTitle}>Floating icon</Text>
                 <Text style={styles.hint}>
-                  Use the Floating icon option on the right to show or hide the square shortcut at the bottom-right of Notes.
+                  Use the Floating icon option above to show or hide the shortcuts at the bottom-right of Notes.
                   Tap the shortcut to unfold or fold ProducteeV. Your choice is saved.
+                  Tap the gear to its left to open this menu.
                   When hidden, open ProducteeV from the Notes toolbar and use the − icon to fold it.
                 </Text>
               </View>
@@ -461,7 +466,7 @@ export default function App(): React.JSX.Element {
                 {currentPath ? noteName(currentPath) : 'No current note'}
               </Text>
               <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
-                {digest ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
+                {digest?.partial ? 'Indexing in progress; showing completed pages.' : digest?.updated ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
                 {view === 'dates' ? ' OCR may miss dates.' : ' OCR may miss text. Open ProducteeV from the note to return here.'}
               </Text>
               {indexProgress?.path === currentPath ? (
@@ -491,26 +496,25 @@ export default function App(): React.JSX.Element {
                   {digest?.references.length === 0 ? ' No references found yet.' : ''}
                 </Text>
               ) : null}
-              {view === 'references' && digest ? digest.references.map(reference => (
-                <View key={reference.value}>
-                  <Text style={styles.rowTitle}>{reference.pages.every(item => item.markerOnly) ? reference.value : `#${reference.value}`} · {reference.count} occurrence(s)</Text>
-                  {reference.pages.map((item, i) => (
-                    <View key={`${item.page}-${i}`} style={styles.row}>
-                      <Text style={[styles.rowMeta, styles.rowContent]}>{item.markerOnly
-                        ? `${item.text} #` : `${item.text ? `${item.text} ` : ''}#${reference.value}`}</Text>
+              {view === 'references' && digest ? digest.references.flatMap(reference =>
+                  reference.pages.map((item, i) => (
+                    <View key={`${reference.value}-${item.page}-${i}`} style={styles.row}>
+                      <View style={styles.rowContent}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>{item.markerOnly
+                          ? `${item.text} #` : `${item.text ? `${item.text} ` : ''}#${reference.value}`}</Text>
+                        <Text style={styles.rowMeta}>Page {item.page + 1} · {item.count} occurrence(s)</Text>
+                      </View>
                       <PageLink page={item.page} onPress={() => navigateToNotePage(currentPath, item.page)} />
                     </View>
-                  ))}
-                </View>
-              )) : null}
+                  ))) : null}
               {view === 'summary' && digest ? (
                 <View>
                   <Text style={styles.hint}>
-                    Lightweight local extractive AI selects passages; it is not cloud generative AI.
-                    English and French summaries are supported. Recognition uses Supernote's configured language;
-                    configure it on your Nomad.
+                    Summary uses only OCR already saved by Supernote, in English or French.
+                    Recognize your pages in Notes first; ProducteeV does not run OCR for Summary.
                   </Text>
                   {!digest.summary?.lines ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
+                  {digest.summary?.lines?.length === 0 ? <Text style={styles.hint}>No saved OCR text. Run Supernote recognition in Notes, then reopen ProducteeV.</Text> : null}
                   {digest.summary?.limited ? <Text style={styles.hint}>Summary limited to the first 2,000 passages.</Text> : null}
                   {digest.summary?.lines ? (
                     <SummaryRows lines={digest.summary.lines} onOpen={page => navigateToNotePage(currentPath, page)} />
@@ -524,13 +528,13 @@ export default function App(): React.JSX.Element {
           )}
         </ScrollView>
         <View style={styles.sidebar}>
-          <Btn label="Main menu" onPress={() => selectView('home')} />
           <Btn label="Tasks" onPress={() => selectView('tasks')} />
-          <Btn label="References" onPress={() => selectView('references')} />
-          <Btn label="Note overview" onPress={() => selectView('summary')} />
           <Btn label="Recent dates" onPress={() => selectView('dates')} />
-          <Btn label={`Floating icon${floatingEnabled === null ? '' : floatingEnabled ? ': On' : ': Off'}`}
-            onPress={toggleFloating} />
+          <Btn label="References" onPress={() => selectView('references')} />
+          <Btn label="Summary" onPress={() => selectView('summary')} />
+          {floatingEnabled !== true ? <View style={styles.menuDock}>
+            <IconButton icon="⚙" label="Main menu" onPress={() => selectView('home')} />
+          </View> : null}
         </View>
       </View>
     </View>
@@ -549,7 +553,8 @@ const styles = StyleSheet.create({
   dateRow: {flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: '#000', overflow: 'hidden'},
   dateValue: {fontSize: 16, color: '#000', width: 102},
   dateHeadline: {fontSize: 18, color: '#000', flex: 1, minWidth: 0, marginHorizontal: 8},
-  sidebar: {width: 130, borderLeftWidth: 1, borderColor: '#000', paddingLeft: 8},
+  sidebar: {width: 130, borderLeftWidth: 1, borderColor: '#000', paddingLeft: 8, paddingBottom: 55},
+  menuDock: {position: 'absolute', bottom: 0, right: 55},
   hint: {fontSize: 16, color: '#000', marginVertical: 6},
   featureCard: {borderTopWidth: 1, borderColor: '#000', paddingVertical: 10, paddingRight: 8},
   empty: {fontSize: 18, color: '#000', marginTop: 16},
@@ -564,11 +569,11 @@ const styles = StyleSheet.create({
   iconAction: {width: 32, minHeight: 32, justifyContent: 'center', alignItems: 'center', marginLeft: 4},
   pageText: {fontSize: 21, color: '#000', includeFontPadding: false},
   actionImage: {width: 22, height: 22},
-  compactActionImage: {width: 10 * physicalPixel, height: 10 * physicalPixel},
+  compactActionImage: {width: 22, height: 22},
   measurement: {position: 'absolute', left: -10000, top: 0},
-  summaryRow: {height: 11 * physicalPixel, flexDirection: 'row', alignItems: 'center'},
-  summaryText: {fontSize: 10 * physicalPixel, lineHeight: 11 * physicalPixel, includeFontPadding: false, color: '#000'},
+  summaryRow: {minHeight: 32, flexDirection: 'row', alignItems: 'center'},
+  summaryText: {fontSize: 20, lineHeight: 26, includeFontPadding: false, color: '#000'},
   summaryVisibleText: {flex: 1},
-  compactPageLink: {width: summaryLinkWidth, alignItems: 'center', justifyContent: 'center', height: 11 * physicalPixel},
-  compactPageText: {fontSize: 10 * physicalPixel, lineHeight: 11 * physicalPixel, includeFontPadding: false, color: '#000'},
+  compactPageLink: {width: summaryLinkWidth, alignItems: 'center', justifyContent: 'center', height: 32},
+  compactPageText: {fontSize: 21, includeFontPadding: false, color: '#000'},
 });

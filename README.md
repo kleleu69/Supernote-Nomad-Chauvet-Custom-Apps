@@ -52,21 +52,30 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.3** runs only while the Notes editor is in the foreground.
-Tasks, totals, references, dates and the overview belong to the active note;
+ProducteeV **1.4.4** runs only while the Notes editor is in the foreground.
+Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
 the panel or after 15 seconds without pen activity, at most once per five
 minutes after a successful automatic index. Pen/context interruptions can retry.
 Fatal failures do not automatically repeat against the same note revision;
-editing the note or choosing **Refresh index** permits another attempt.
+editing the note, recovering foreground Notes context, or choosing
+**Refresh index** permits another attempt.
 It saves the active note before reading and stops a scan if pen activity,
 the active note, or the on-disk revision changes during indexing.
 Completed pages are checkpointed atomically per note, including OCR, headlines,
 references, boxed dates and warnings. Reopening ProducteeV on an unchanged note resumes
 at the next unfinished page, even after a plugin restart. Changed revisions or
 page counts restart safely; **Refresh index** also discards saved progress.
-Only a completed index is displayed or exported to the native Digest app.
+After switching apps, reopen ProducteeV to resume retained progress; an automatic
+return-only wakeup depends on the host delivering foreground lifecycle events.
+Completed-page checkpoints refresh the visible dates and references while the
+rest of the note is still being indexed. Partial detection results are not
+exported to the native Digest app. Refresh work is event-driven and ordered:
+Tasks synchronize first; each page processes tracked squares, Recent dates,
+then References; Summary gathers saved Supernote OCR after the first completed
+checkpoint, without waiting for the remaining pages. Features refresh
+without selecting their tabs. Leaving Notes still cancels SDK work.
 Unchanged, successfully indexed notes reuse their persisted index without any
 page reads or OCR. Within a scan, identical handwriting selections are recognized
 only once; date OCR is limited to isolated box contents rather than recognizing
@@ -78,7 +87,7 @@ incomplete-page warnings, rather than aborting the entire note. Later pages are
 still indexed. Completed indexes with warnings are cached too; use **Refresh
 index** to retry recognition or detection for an unchanged note.
 
-The right-hand sidebar keeps Tasks, References, Note overview and Recent dates
+The right-hand sidebar keeps Tasks, Recent dates, References and Summary
 available from every feature. Task actions and source-page links sit on the
 right as borderless inline icons, with thin black dividers and no animations or ripples.
 The main menu explains each feature without displaying a version number.
@@ -86,13 +95,16 @@ Source links use Supernote Notes' native folded-page icon. The task-opening
 control uses the installed To-Do application's icon; the plain check mark still
 completes a task. Icons are loaded from installed app resources at runtime,
 not bundled copies of Supernote artwork.
-The panel restores the last selected feature, including Main menu, after reopening
-or restarting the plugin. This preference is saved separately from tasks and indexes.
+The panel opens on Tasks every time, regardless of the previously selected feature.
+Existing feature preferences remain separate from tasks and indexes.
 The ProducteeV icon is enclosed in a thin square border and fixed to the
 bottom-right of the display. Its square button matches the Notes toolbar button
 height (103 pixels on the Nomad); tap it to unfold or fold the panel. It cannot be dragged,
 and its enabled state survives restarts.
-**Floating icon** in the sidebar toggles it. There is no Close button; when the
+The gear immediately to the left of the ProducteeV icon opens **Main menu**.
+**Floating icon** is now inside that menu, not the feature sidebar, and toggles
+both shortcuts. When hidden, the panel still offers a gear for Main menu.
+There is no Close button; when the
 shortcut is hidden, open the panel from the Notes toolbar and use its small
 minus icon to fold it. That fallback disappears when the floating shortcut is on.
 If needed, grant display-over-other-apps
@@ -117,18 +129,23 @@ even when its checkmark extends above the box. Existing untracked boxes are
 tidied without retroactively creating To-Do items. Native title/link strokes
 and square-looking letters within words are not converted.
 
-Note overview uses a small offline extractive AI/NLP summarizer: bilingual
+Summary uses a small offline extractive AI/NLP summarizer: bilingual
 English/French word-frequency ranking selects existing passages rather than
 inventing text. In the plugin panel, the summary contains at most 30 lines,
-each 11 physical pixels high, with source-page links. Short notes are not padded with fabricated text.
-It uses the Nomad's native handwriting recognizer; configure English or French
-on the Supernote. The public plugin SDK exposes no per-call language selector,
-so simultaneous forced English-and-French OCR is not supported. No note content
+using the same 20-point font as Tasks, with source-page links and scrolling.
+Short notes are not padded with fabricated text. It reads only Supernote's
+already-saved `RECOGNTEXT` blocks; it never launches page OCR. Recognize pages
+in Notes first. Pages without saved OCR contribute no text, and the panel
+explicitly explains an empty Summary. Detection still uses targeted recognition
+for boxed dates, titles and reference labels, not whole-page handwriting.
+Summary generation and storage are separate from detection checkpoints: a
+detection failure cannot prevent reading saved OCR, and a Summary failure cannot
+discard a successful index. No note content
 is sent to an external AI service.
 Review OCR has been removed. Existing saved corrections are retained for
 compatibility. Recognized text and indexes remain local, separate from tasks,
 in `MyStyle/producteev-digests.json`. Refresh older indexes to use the new rules.
-If Supernote cannot recognize a page, boxed date, or title, indexing
+If Supernote cannot recognize a reference label, boxed date, or title, indexing
 continues and the panel shows an incomplete count; select **Show incomplete
 pages** for details.
 Recent dates indexes dates enclosed in closed single-stroke rectangles or
@@ -146,9 +163,9 @@ Dates must include a year; UK/French numeric dates and English/French month
 names are supported. Refresh older indexes to apply the boxed-date rules.
 Use the floating icon or the note's plugin toolbar to return to the indexes.
 
-Each successfully indexed note with a nonempty overview also gets one
+Each note with a nonempty saved-OCR Summary also gets one
 ProducteeV-managed entry in Supernote's native **Digest** app. Subsequent
-indexing updates that entry using the note's stable file identity instead of
+Summary refreshes update that entry using the note's stable file identity instead of
 creating another entry. Ownership is stored separately from the plugin index,
 so resetting the index does not delete or duplicate native digests. Existing
 manual Digest entries are not edited or deleted. A generated entry found to

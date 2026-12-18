@@ -90,6 +90,18 @@ test('a failed checkpoint write is reported and preserves the prior saved progre
   expect(await loadScanCheckpoint('/note')).toEqual(saved);
 });
 
+test('Summary updates preserve completed indexes and partial progress for every note', async () => {
+  let contents = JSON.stringify({'/note': {updated: 1}, __scanCheckpoints: {'/note': {pages: [{page: 0, text: 'done'}]}}});
+  mockReadText.mockImplementation(async () => contents);
+  mockWriteText.mockImplementation(async (expected, text) => { expect(expected).toBe(contents); contents = text; });
+  const {saveNoteSummary, loadNoteSummary, loadDigests, loadScanCheckpoint} = require('../src/digestStore');
+  await saveNoteSummary('/note', {lines: [{page: 3, text: 'Saved OCR'}]}, 'revision');
+  await saveNoteSummary('/other', {lines: []}, 'other revision');
+  expect(await loadDigests()).toEqual({'/note': {updated: 1}});
+  expect(await loadScanCheckpoint('/note')).toEqual({pages: [{page: 0, text: 'done'}]});
+  expect(await loadNoteSummary('/note')).toMatchObject({revision: 'revision', summary: {lines: [{page: 3, text: 'Saved OCR'}]}});
+});
+
 test('corrections update references and summaries and survive identical rescans', async () => {
     let contents = JSON.stringify({'/note': {
       updated: 1, pages: [{page: 0, text: 'Reference #12.'}], headings: [], corrections: [],

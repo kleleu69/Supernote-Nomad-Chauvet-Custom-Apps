@@ -12,7 +12,7 @@ import java.util.List;
 public class BoxTodoPackage implements ReactPackage {
     @Override
     public List<NativeModule> createNativeModules(ReactApplicationContext context) {
-        return Arrays.asList(new BoxTodoNativeModule(context), new FloatingLauncherModule(context), new ActionIconsModule(context), new NativeDigestsModule(context));
+        return Arrays.asList(new BoxTodoNativeModule(context), new FloatingLauncherModule(context), new ActionIconsModule(context), new NativeDigestsModule(context), new SavedOcrModule(context));
     }
 
     @Override
