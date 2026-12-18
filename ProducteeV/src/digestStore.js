@@ -3,14 +3,13 @@ import {deriveDigest} from './digests';
 import {possibleDateFromLine} from './dates';
 
 const {BoxTodoNative} = NativeModules;
-const DIGEST_PATH = '/storage/emulated/0/MyStyle/producteev-digests.json';
 const CHECKPOINTS_KEY = '__scanCheckpoints';
 const SUMMARIES_KEY = '__savedOcrSummaries';
 
 let chain = Promise.resolve();
 
 async function loadDigestSnapshot() {
-  const text = await BoxTodoNative.readText(DIGEST_PATH);
+  const text = await BoxTodoNative.readDigestText();
   if (text === null) return {text, data: {}};
   const data = JSON.parse(text);
   if (!data || typeof data !== 'object' || Array.isArray(data)) {

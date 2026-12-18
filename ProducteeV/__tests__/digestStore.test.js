@@ -2,7 +2,7 @@ const mockReadText = jest.fn();
 const mockWriteText = jest.fn();
 
 jest.mock('react-native', () => ({
-  NativeModules: {BoxTodoNative: {readText: (...args) => mockReadText(...args), writeDigestTextAtomic: (...args) => mockWriteText(...args)}},
+  NativeModules: {BoxTodoNative: {readDigestText: (...args) => mockReadText(...args), writeDigestTextAtomic: (...args) => mockWriteText(...args)}},
 }));
 
 beforeEach(() => {

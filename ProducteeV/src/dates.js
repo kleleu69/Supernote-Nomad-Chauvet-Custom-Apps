@@ -13,7 +13,17 @@ function normalized(text) {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
-export function dateFromLine(text, exact = false) {
+export const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD.MM.YYYY', 'DD-MM-YYYY'];
+
+export function formatDate(date, format = 'DD/MM/YYYY') {
+  if (!DATE_FORMATS.includes(format)) throw new Error('Invalid ProducteeV date format.');
+  const [year, month, day] = date.split('-');
+  if (!dateFromLine(date, true)) throw new Error('Invalid indexed date.');
+  return format.replace('YYYY', year).replace('MM', month).replace('DD', day);
+}
+
+export function dateFromLine(text, exact = false, format = 'DD/MM/YYYY') {
+  if (!DATE_FORMATS.includes(format)) throw new Error('Invalid ProducteeV date format.');
   const source = normalized(text).replace(/\s*([/.-])\s*/g, '$1').trim();
   const numeric = /(?:^|[^\d])(\d{1,4})[\/.-](\d{1,2})[\/.-](\d{2,4})(?!\d)/.exec(source);
   let day;
@@ -28,6 +38,7 @@ export function dateFromLine(text, exact = false) {
     } else {
       day = Number(numeric[1]);
       month = Number(numeric[2]);
+      if (format === 'MM/DD/YYYY') [day, month] = [month, day];
       year = Number(numeric[3]);
       if (numeric[3].length === 2) year += year < 70 ? 2000 : 1900;
       else if (numeric[3].length !== 4) return null;
@@ -49,13 +60,13 @@ export function dateFromLine(text, exact = false) {
   };
 }
 
-export function possibleDateFromLine(text) {
-  if (dateFromLine(text)) return null;
+export function possibleDateFromLine(text, format = 'DD/MM/YYYY') {
+  if (dateFromLine(text, false, format)) return null;
   const match = /(^|[^\d])(\d{2})1(\d{2})1(\d{4})(?!\d)/.exec(text);
   if (!match) return null;
   const corrected = text.slice(0, match.index) + match[1] +
     `${match[2]}/${match[3]}/${match[4]}` + text.slice(match.index + match[0].length);
-  return dateFromLine(corrected);
+  return dateFromLine(corrected, false, format);
 }
 
 export function bounds(element) {
@@ -91,22 +102,34 @@ export function headerLines(elements, height, fraction = 1) {
   return lines;
 }
 
-export function recentDates(lines, titles) {
+export function recentDates(lines, titles, format = 'DD/MM/YYYY') {
   const found = lines.flatMap(line => {
     const matches = String(line.text).matchAll(
       /\d{1,4}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}(?!\d)|\d{1,2}(?:st|nd|rd|th|er)?\s+[a-zÀ-ÿ]+\.?\s+\d{4}(?!\d)/gi,
     );
-    const previous = titles.filter(title => title.page < line.page ||
-      (title.page === line.page && title.y <= line.y))
-      .sort((a, b) => b.page - a.page || b.y - a.y)[0];
+    const readable = titles.filter(title => title.text.trim());
+    const distance = title => {
+      const width = Number.isFinite(title.width) && title.width > 0 ? title.width : 0;
+      const height = Number.isFinite(title.height) && title.height > 0 ? title.height : 0;
+      const dx = Number.isFinite(title.x) && Number.isFinite(line.x)
+        ? Math.max(title.x - line.x, 0, line.x - title.x - width) : 0;
+      return Math.hypot(dx, Math.max(title.y - line.y, 0, line.y - title.y - height));
+    };
+    const previous = readable.filter(title => title.page === line.page)
+      .sort((a, b) => distance(a) - distance(b) || a.y - b.y)[0] ||
+      readable.filter(title => title.page !== line.page).sort((a, b) =>
+        Math.abs(a.page - line.page) - Math.abs(b.page - line.page) ||
+        Number(a.page > line.page) - Number(b.page > line.page) ||
+        (a.page < line.page ? b.y - a.y : a.y - b.y))[0];
     const entries = [];
     let start = 0;
     for (const match of matches) {
       if (match.index > 0 && /\d/.test(line.text[match.index - 1])) continue;
-      const date = dateFromLine(match[0]);
+      const date = dateFromLine(match[0], false, format);
       if (!date) continue;
       const text = line.text.slice(start, match.index).replace(/[\s|[\]{}():;-]+$/g, '').trim();
-      entries.push({...date, text, page: line.page, title: previous?.text || '', boxed: !!line.boxed});
+      entries.push({...date, text, page: line.page, title: previous?.text || '',
+        ...(previous ? {titlePage: previous.page} : {}), boxed: !!line.boxed});
       start = match.index + match[0].length;
     }
     return entries;

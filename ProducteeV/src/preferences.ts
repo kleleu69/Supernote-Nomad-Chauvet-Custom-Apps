@@ -1,4 +1,11 @@
 import {NativeModules} from 'react-native';
+import {DATE_FORMATS} from './dates';
+
+export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD' | 'DD.MM.YYYY' | 'DD-MM-YYYY';
+
+export function isDateFormat(value: string): value is DateFormat {
+  return DATE_FORMATS.includes(value);
+}
 
 export type PanelView = 'home' | 'tasks' | 'dates' | 'references' | 'summary';
 
@@ -9,7 +16,7 @@ const storage: {
 } = NativeModules.BoxTodoNative;
 let writes = Promise.resolve();
 
-type Preferences = {lastFeature?: PanelView; summaryIntoDigest?: boolean; [key: string]: unknown};
+type Preferences = {lastFeature?: PanelView; summaryIntoDigest?: boolean; dateFormat?: DateFormat; [key: string]: unknown};
 
 async function readPreferences(): Promise<Preferences> {
   const text = await storage.readText(path);
@@ -25,6 +32,9 @@ async function readPreferences(): Promise<Preferences> {
   if ('summaryIntoDigest' in saved && typeof saved.summaryIntoDigest !== 'boolean') {
     throw new Error('Invalid saved Summary into digest option.');
   }
+  if ('dateFormat' in saved && (typeof saved.dateFormat !== 'string' || !DATE_FORMATS.includes(saved.dateFormat))) {
+    throw new Error('Invalid saved ProducteeV date format.');
+  }
   return saved as Preferences;
 }
 
@@ -38,7 +48,17 @@ export async function loadSummaryIntoDigest(): Promise<boolean> {
   return (await readPreferences()).summaryIntoDigest ?? true;
 }
 
-function savePreferences(update: Partial<Pick<Preferences, 'lastFeature' | 'summaryIntoDigest'>>): Promise<void> {
+export async function loadDateFormat(): Promise<DateFormat> {
+  await writes;
+  return (await readPreferences()).dateFormat ?? 'DD/MM/YYYY';
+}
+
+export function saveDateFormat(dateFormat: DateFormat): Promise<void> {
+  if (!DATE_FORMATS.includes(dateFormat)) return Promise.reject(new Error('Invalid ProducteeV date format.'));
+  return savePreferences({dateFormat});
+}
+
+function savePreferences(update: Partial<Pick<Preferences, 'lastFeature' | 'summaryIntoDigest' | 'dateFormat'>>): Promise<void> {
   const write = writes.then(async () => {
     const saved = await readPreferences();
     if (await storage.writeText(path, JSON.stringify({...saved, ...update})) !== true) {

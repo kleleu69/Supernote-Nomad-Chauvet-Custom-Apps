@@ -1,5 +1,5 @@
 import {bounds, dateFromLine, dateRectangles, possibleDateFromLine, recentDates, straightenDateRectangles} from './dates';
-import {bboxFromRecognize, replaceGeometries} from './geometry';
+import {replaceGeometries} from './geometry';
 import {pageSymbols} from './symbols';
 
 function result(response, operation) {
@@ -30,7 +30,7 @@ export function referenceIndex(pages) {
   for (const {page, text} of pages) {
     for (const line of String(text).split(/\r?\n/)) {
       let start = 0;
-      for (const match of line.matchAll(/#\s*(\d{1,20})(?![\d\w])|#(?=\s*$)/g)) {
+      for (const match of line.matchAll(/#\s*(\d{1,20})(?![\d\w])|#(?=\s|$)/g)) {
         const label = line.slice(start, match.index).trim();
         start = match.index + match[0].length;
         if (!label || label.includes('#') || !/[a-zÀ-ÿ0-9]/i.test(label)) continue;
@@ -55,7 +55,11 @@ export function referenceIndex(pages) {
 const COMMON_WORDS = new Set((
   'a an and are as at be by for from in is it of on or that the this to was with ' +
   'au aux avec ce ces dans de des du en et la le les ou par pour que qui sur un une ' +
-  'est sont être il elle nous vous ils elles ne pas se son sa ses the have has will'
+  'est sont être il elle nous vous ils elles ne pas se son sa ses the have has will ' +
+  'i we you he she they them my our your its own been being had were could would should can must ' +
+  'do does did done how why when where which than rather there here ' +
+  'not no yes may might already just really very only any some such each both every ' +
+  'this that these those also still all other tous toutes tout chaque encore aussi'
 ).split(' '));
 
 function words(text) {
@@ -68,9 +72,9 @@ function words(text) {
   return [...terms];
 }
 
-export const SUMMARY_MODEL_VERSION = 3;
+export const SUMMARY_MODEL_VERSION = 9;
 export const SUMMARY_MAX_LINES = 15;
-const SUMMARY_VERBS = /(?:^|[^a-zà-ÿ])(?:is|are|was|were|has|have|had|will|must|should|can|could|would|cannot|improves?|reduces?|increases?|requires?|supports?|provides?|explains?|saves?|lasts?|includes?|means?|gives?|creates?|uses?|needs?|helps?|shows?|remains?|cancels?|completed|confirmed|rejected|accepted|released|failed|closed|cancelled|approved|fell|rose|est|sont|était|étaient|été|sera|seront|doit|doivent|peut|peuvent|améliore|améliorent|réduit|réduisent|permet|permettent|comprend|comprennent|présente|présentent|concerne|concernent|validé|évalue|évaluent|prévoit|vise|reste)(?=$|[^a-zà-ÿ])/i;
+const SUMMARY_VERBS = /(?:^|[^a-zà-ÿ])(?:is|are|was|were|has|have|had|will|must|should|can|could|would|cannot|improves?|reduces?|increases?|requires?|supports?|provides?|explains?|saves?|lasts?|includes?|means?|gives?|creates?|uses?|needs?|helps?|shows?|remains?|cancels?|completed|confirmed|rejected|accepted|released|failed|closed|cancelled|approved|created|changed|moved|tested|displayed|explained|stated|fell|rose|est|sont|était|étaient|été|sera|seront|doit|doivent|peut|peuvent|améliore|améliorent|réduit|réduisent|permet|permettent|comprend|comprennent|présente|présentent|concerne|concernent|validé|évalue|évaluent|prévoit|vise|reste)(?=$|[^a-zà-ÿ])/i;
 const SUMMARY_INCOMPLETE_WORDS = new Set(
   'to of for with and or on because the a an our my your own another pour de du des avec et ou le la les un une à'.split(' '));
 
@@ -242,7 +246,123 @@ export function summarizePages(pages, exclusions = []) {
   }
   const sentences = selected.sort((a, b) => a.index - b.index)
     .map(({page, text}) => ({page, text}));
-  return {modelVersion: SUMMARY_MODEL_VERSION, sentences, lines: summaryLines(sentences), limited};
+  const synopsis = wholeNoteSynopsis(ranked, weights);
+  return {modelVersion: SUMMARY_MODEL_VERSION, sentences, synopsis,
+    lines: summaryLines(synopsis ? [{page: sentences[0]?.page || 0, text: synopsis}] : []), limited};
+}
+
+function wholeNoteSynopsis(candidates, weights) {
+  const prose = candidates.filter(item => {
+    if (item.confidence !== 1 ||
+        /^[^a-zÀ-ÿ0-9]|^(?:if|need|see|go|check|ask|send|find|try|remember|ensure|never|he|she|they|it)\b|^(?:i(?:['’]ll|\s+(?:will|must|need))\b|we\s+(?:should|must|need)\b)/i.test(item.text) ||
+        /\b(?:potentially|possibly|probably)\.$/i.test(item.text)) return false;
+    const clause = item.text.replace(/\bin need of\b/gi, '');
+    const predicate = SUMMARY_VERBS.exec(clause);
+    if (!predicate || /^\s*needs?\b/i.test(predicate[0])) return false;
+    const subject = clause.slice(0, predicate.index).trim();
+    if (subject.split(/\s+/).length > 8 || /\b(?:if|what|who|how|whether|why)\b/i.test(subject) ||
+        (/\b(?:i|we|you|he|she|they|it)\b/i.test(subject) && !/^(?:i|we)$/i.test(subject))) return false;
+    return /^(?:i|we|je|nous)$/i.test(subject) || /^[A-Z]{2,}$/.test(subject) ||
+      words(subject).some(word => word.length >= 3);
+  });
+  if (!prose.length) return '';
+  const french = prose.filter(item => /\b(?:le|la|les|des|du|pour|avec|et|une|dans|est|sont)\b|[éèêàçù]/i.test(item.text))
+    .length > prose.length / 2;
+  const connectors = new Set(('i we you he she they them my our your its own if then also still all ' +
+    'these those about between through into after before other people most more less ' +
+    'particular current final first last following normal only new existing ' +
+    'je tu mon ma mes notre nos leur leurs aussi encore tous tout plus moins autre autres').split(' '));
+  const topics = new Map();
+  for (const sentence of prose) {
+    const tokens = sentence.text.toLowerCase().match(/[a-zà-ÿ][a-zà-ÿ0-9'-]*/g) || [];
+    for (let i = 1; i < tokens.length; i++) {
+      const pair = tokens.slice(i - 1, i + 1);
+      if (pair.some(word => word.length < 2 || COMMON_WORDS.has(word) || connectors.has(word) || SUMMARY_VERBS.test(word))) continue;
+      const topic = pair.join(' ');
+      if (!topics.has(topic)) topics.set(topic, {pages: new Set(), terms: pair});
+      topics.get(topic).pages.add(sentence.page);
+    }
+  }
+  const themes = [];
+  const themeTerms = new Set();
+  const recurring = [...topics].filter(([, topic]) => topic.pages.size >= 2)
+    .sort((a, b) => b[1].pages.size - a[1].pages.size ||
+      b[1].terms.reduce((sum, term) => sum + (weights.get(term) || 0), 0) -
+      a[1].terms.reduce((sum, term) => sum + (weights.get(term) || 0), 0));
+  for (const [topic, data] of recurring) {
+    if (data.terms.some(term => themeTerms.has(term))) continue;
+    themes.push(topic);
+    data.terms.forEach(term => themeTerms.add(term));
+    if (themes.length === 3) break;
+  }
+  if (!themes.length) {
+    const terms = new Map();
+    for (const sentence of prose) {
+      for (const term of sentence.terms) {
+        if (term.length < 3 || /^\d/.test(term) || connectors.has(term) || SUMMARY_VERBS.test(term)) continue;
+        if (!terms.has(term)) terms.set(term, new Set());
+        terms.get(term).add(sentence.page);
+      }
+    }
+    themes.push(...[...terms].filter(([, pages]) => pages.size >= 2)
+      .sort((a, b) => b[1].size - a[1].size || (weights.get(b[0]) || 0) - (weights.get(a[0]) || 0))
+      .slice(0, 3).map(([term]) => term));
+  }
+  const joined = themes.length < 2 ? themes[0] : `${themes.slice(0, -1).join(', ')} ${french ? 'et' : 'and'} ${themes[themes.length - 1]}`;
+  const introduction = themes.length
+    ? `${french ? 'Cette note explore' : 'This note explores'} ${joined}.`
+    : french ? 'Cette note rassemble les enjeux et les observations de son auteur.' :
+      'This note brings together its author’s observations and concerns.';
+  const eligible = prose.slice().sort((a, b) => b.score / Math.sqrt(a.minNeeded) - a.score / Math.sqrt(b.minNeeded));
+  const selected = [];
+  const bands = new Set();
+  const covered = new Set();
+  for (const candidate of eligible) {
+    if (bands.has(candidate.band)) continue;
+    if (wrapSummary([{page: 0, text: [introduction, ...selected.map(item => item.text), candidate.text].join(' ')}], 56, 16).length > 15) continue;
+    selected.push(candidate);
+    bands.add(candidate.band);
+    candidate.terms.forEach(term => covered.add(term));
+  }
+  for (const candidate of eligible) {
+    if (selected.length >= 9) break;
+    if (selected.includes(candidate) || !candidate.terms.some(term => !covered.has(term))) continue;
+    if (wrapSummary([{page: 0, text: [introduction, ...selected.map(item => item.text), candidate.text].join(' ')}], 56, 16).length > 15) continue;
+    selected.push(candidate);
+    candidate.terms.forEach(term => covered.add(term));
+  }
+  if (!selected.length) return eligible[0].text;
+  const chosen = [];
+  for (const item of selected.sort((a, b) => a.index - b.index)) {
+    const text = item.text
+      .replace(/[←→↗↘↳⇒◦]/g, ' ')
+      .replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1')
+      .replace(/^I(?:['’]ll| will)\b/i, 'The author will')
+      .replace(/^I am\b/i, 'The author is')
+      .replace(/^I have\b/i, 'The author has')
+      .replace(/^I (?=(?:can|could|must|should|would|was)\b)/i, 'The author ')
+      .replace(/^We are\b/i, 'The team is')
+      .replace(/^We were\b/i, 'The team was')
+      .replace(/^We have\b/i, 'The team has')
+      .replace(/^We (?=(?:will|can|could|must|should|would)\b)/i, 'The team ')
+      .replace(/^My\b/i, 'The author’s')
+      .replace(/\bour\b/gi, 'the team’s')
+      .replace(/^Je suis\b/i, "L'auteur est")
+      .replace(/^J['’]ai\b/i, "L'auteur a")
+      .replace(/^Nous avons\b/i, "L'équipe a")
+      .replace(/^Nous sommes\b/i, "L'équipe est")
+      .replace(/^Nous devons\b/i, "L'équipe doit")
+      .replace(/^Nous pouvons\b/i, "L'équipe peut");
+    chosen.push(text);
+  }
+  // Keep complete sentences and coverage of both ends, rather than clipping a paragraph.
+  while (chosen.length > 1 && wrapSummary([{page: 0, text: [introduction, ...chosen].join(' ')}], 56, 16).length > 15) {
+    chosen.splice(Math.floor(chosen.length / 2), 1);
+  }
+  if (chosen.length === 1 && wrapSummary([{page: 0, text: `${introduction} ${chosen[0]}`}], 56, 16).length > 15) {
+    return chosen[0];
+  }
+  return chosen.length ? [introduction, ...chosen].join(' ') : '';
 }
 
 export function summaryLines(sentences, width = 56) {
@@ -265,7 +385,7 @@ function wrapSummary(sentences, width, maxLines) {
   return lines;
 }
 
-export function deriveDigest(digest, corrections = [], dateCorrections = []) {
+export function deriveDigest(digest, corrections = [], dateCorrections = [], dateFormat = 'DD/MM/YYYY') {
   if (!Array.isArray(digest.pages) || !Array.isArray(corrections) || !Array.isArray(dateCorrections)) {
     throw new Error('Invalid OCR review data.');
   }
@@ -300,7 +420,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
     const possibleDates = [];
     const confirmedDates = [];
     const lines = digest.dateLines.map(line => {
-      const proposal = possibleDateFromLine(line.text);
+      const proposal = possibleDateFromLine(line.text, dateFormat);
       const corrected = confirmed.get(JSON.stringify([line.page, line.y, line.text]));
       if (proposal && corrected === proposal.text) {
         confirmedDates.push({page: line.page, y: line.y, source: line.text, ...proposal});
@@ -310,7 +430,7 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
       return line;
     });
     dateData.recentDates = recentDates(digest.indexVersion >= 3
-      ? lines.filter(line => line.boxed && dateFromLine(line.text, true)) : lines, digest.dateTitles);
+      ? lines.filter(line => line.boxed && dateFromLine(line.text, true, dateFormat)) : lines, digest.dateTitles, dateFormat);
     dateData.possibleDates = possibleDates;
     dateData.confirmedDates = confirmedDates;
   }
@@ -326,6 +446,17 @@ export function deriveDigest(digest, corrections = [], dateCorrections = []) {
     })),
     summary: summarizePages(digest.summaryPages || pages),
   };
+}
+
+export function mergeIndexCheckpoint(indexed, checkpoint) {
+  if (!checkpoint) return indexed;
+  if (!indexed) return checkpoint;
+  const merged = {...indexed, ...checkpoint};
+  for (const key of ['pages', 'headings', 'dateLines', 'dateTitles', 'referenceLines', 'warnings']) {
+    merged[key] = [...(checkpoint[key] || []), ...(indexed[key] || []).filter(item =>
+      item.page >= checkpoint.pages.length && item.page < checkpoint.totalPages)];
+  }
+  return merged;
 }
 
 function validateCheckpoint(checkpoint) {
@@ -345,7 +476,7 @@ function validateCheckpoint(checkpoint) {
   }
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete} = {}) {
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete, dateFormat = 'DD/MM/YYYY'} = {}) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (checkpoint) validateCheckpoint(checkpoint);
@@ -362,7 +493,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
     warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
   });
   const saveCheckpoint = async () => {
-    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, totalPages: count, ...state()});
+    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, detectionVersion: 2, totalPages: count, ...state()});
   };
   await saveCheckpoint();
   if (onProgress) onProgress(pages.length, count);
@@ -450,21 +581,22 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       if ((symbols.hashes.length || symbols.squares.length) && onSymbols) await onSymbols(page, symbols);
       for (const title of titles.filter(item => item && item.style >= 1 && item.style <= 4)) {
         const nums = new Set(title.controlTrailNums || []);
-        let titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
+        const titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
+        let titleEntries = positioned.filter(item => nums.has(item.element.numInPage));
         if (!nums.size && [title.X, title.Y, title.width, title.height].every(Number.isFinite) &&
             title.width > 0 && title.height > 0) {
-          titleStrokes = strokes.filter(stroke => {
-            const box = bboxFromRecognize(stroke.recognizeResult);
+          titleEntries = positioned.filter(({box}) => {
             return box && box.x1 >= title.X - 1 && box.y1 >= title.Y - 1 &&
               box.x2 <= title.X + title.width + 1 && box.y2 <= title.Y + title.height + 1;
           });
         }
-        if (!titleStrokes.length) {
+        if (!titleEntries.length && !titleStrokes.length) {
           warn('titles');
           if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: ''});
           continue;
         }
-        const recognizedTitle = await recognise(titleStrokes, 'titles');
+        const recognizedTitle = titleEntries.length ? await readEntries(titleEntries, 'titles') :
+          await recognise(titleStrokes, 'titles');
         const titleText = (recognizedTitle || '').replace(/\s+/g, ' ').trim();
         if (!titleText) {
           warn('titles');
@@ -472,7 +604,8 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
           continue;
         }
         if (title.style === 1) headings.push({page, text: titleText});
-        if (Number.isFinite(title.Y)) titlesForDates.push({page, y: title.Y, text: titleText});
+        if (Number.isFinite(title.Y)) titlesForDates.push({page, x: title.X, y: title.Y,
+          width: title.width, height: title.height, text: titleText});
       }
       for (const rectangle of rectangles) {
         const {box} = rectangle;
@@ -481,24 +614,26 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
           item.box.y1 >= box.y1 && item.box.y2 <= box.y2);
         const dateText = await readEntries(inside, 'boxed dates');
         if (dateText) {
-          linesForDates.push({page, y: box.y1, text: dateText, boxed: true});
-          if (dateFromLine(dateText, true) && rectangle.element.type === 0 &&
+          linesForDates.push({page, x: (box.x1 + box.x2) / 2, y: box.y1, text: dateText, boxed: true});
+          if (dateFromLine(dateText, true, dateFormat) && rectangle.element.type === 0 &&
               !rectangle.element.title && !rectangle.element.link) datesToStraighten.push(rectangle);
         }
       }
       if (datesToStraighten.length && onDateRectangles) await onDateRectangles(page, datesToStraighten);
       for (const hash of symbols.hashes) {
         const inline = positioned.filter(item => {
-          const cy = (item.box.y1 + item.box.y2) / 2;
-          return cy >= hash.box.y1 - 15 && cy <= hash.box.y2 + 15;
+          return item.box.y2 >= hash.box.y1 - 15 && item.box.y1 <= hash.box.y2 + 15;
         });
-        const label = await readEntries(inline.filter(item => item.box.x2 < hash.box.x1 - 3), 'references');
+        const previousHash = symbols.hashes.filter(other => other !== hash && other.box.x2 < hash.box.x1 &&
+          other.box.y1 <= hash.box.y2 + 15 && other.box.y2 >= hash.box.y1 - 15)
+          .reduce((left, other) => Math.max(left, other.box.x2), -Infinity);
+        const label = await readEntries(inline.filter(item => item.box.x2 < hash.box.x1 - 3 &&
+          item.box.x1 > previousHash), 'references');
         if (!label) continue;
         const right = inline.filter(item => item.box.x1 > hash.box.x2);
         const nearby = right.length && Math.min(...right.map(item => item.box.x1)) - hash.box.x2 < 100;
         const recognizedRight = nearby ? await readEntries(right, 'references') : '';
         const number = /^(\d{1,20})(?![\d\w])/.exec(recognizedRight);
-        if (nearby && !number) continue;
         const suffix = number?.[1] || '';
         referenceLines.push({page, text: `${label} #${suffix}`});
       }
@@ -515,9 +650,10 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   return deriveDigest({
     updated: Date.now(),
     indexVersion: 4,
+    detectionVersion: 2,
     summaryPages: [],
     ...state(),
-  });
+  }, [], [], dateFormat);
 }
 
 export async function refreshSavedSummary(path, savedOcr, native, assertCurrent, storeSummary, onSummary, {cached, exclusions = []} = {}) {
@@ -548,7 +684,7 @@ export async function refreshSavedSummary(path, savedOcr, native, assertCurrent,
   return summary;
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0} = {}) {
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0, dateFormat = 'DD/MM/YYYY'} = {}) {
   const version = activityVersion();
   const inkVersion = contentVersion();
   const currentPath = async () => {
@@ -565,14 +701,14 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
     validateCheckpoint(checkpoint);
     if (typeof checkpoint.revision !== 'string') throw new Error('Invalid checkpoint note revision.');
   }
-  let savedCheckpoint = !force && checkpoint?.revision === revision ? checkpoint : null;
+  let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 2 ? checkpoint : null;
   const checkCurrent = async () => {
     if (version !== activityVersion() || await currentPath() !== path ||
         revision !== await native.noteRevision(path) || version !== activityVersion()) {
       throw new Error('The note changed while indexing; try again');
     }
   };
-  const reusable = !force && previous?.indexVersion === 4 && previous.revision === revision &&
+  const reusable = !force && previous?.indexVersion === 4 && previous.detectionVersion === 2 && previous.revision === revision &&
     Array.isArray(previous.pages);
   let geometryChanged = false;
   const updateCheckpointRevision = async () => {
@@ -583,7 +719,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
       await onCheckpoint(savedCheckpoint);
     }
   };
-  const digest = reusable ? previous :
+  const digest = reusable ? deriveDigest(previous, previous.corrections || [], previous.dateCorrections || [], dateFormat) :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
       await straightenDateRectangles(rectangles, page, commApi, checkCurrent);
       geometryChanged = true;
@@ -602,6 +738,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
       }
     }, onWarning, {
       checkpoint: savedCheckpoint,
+      dateFormat,
       onPageComplete: async () => {
         if (!geometryChanged) return;
         await checkCurrent();

@@ -6,7 +6,7 @@ import {loadDigests, loadScanCheckpoint} from '../src/digestStore';
 import {Alert, DeviceEventEmitter, NativeModules} from 'react-native';
 import {PluginCommAPI, PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from '../src/store';
-import {loadLastFeature, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest} from '../src/preferences';
+import {loadLastFeature, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest, loadDateFormat, saveDateFormat} from '../src/preferences';
 import {syncNativeDigest, openNativeDigestApp} from '../src/nativeDigests';
 
 jest.mock('react-native', () => ({
@@ -66,6 +66,9 @@ jest.mock('../src/preferences', () => ({
   saveLastFeature: jest.fn(async () => {}),
   loadSummaryIntoDigest: jest.fn(async () => true),
   saveSummaryIntoDigest: jest.fn(async () => {}),
+  loadDateFormat: jest.fn(async () => 'DD/MM/YYYY'),
+  saveDateFormat: jest.fn(async () => {}),
+  isDateFormat: value => ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD.MM.YYYY', 'DD-MM-YYYY'].includes(value),
 }));
 jest.mock('../src/nativeDigests', () => ({
   syncNativeDigest: jest.fn(async () => ({row: {id: '13'}})),
@@ -77,6 +80,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   loadLastFeature.mockResolvedValue('home');
   loadSummaryIntoDigest.mockResolvedValue(true);
+  loadDateFormat.mockResolvedValue('DD/MM/YYYY');
   NativeModules.FloatingLauncher.isEnabled.mockResolvedValue(false);
   NativeModules.FloatingLauncher.getNoteContext.mockResolvedValue({active: true, revision: 1});
   PluginCommAPI.getCurrentFilePath.mockResolvedValue({success: true, result: '/note.note'});
@@ -163,6 +167,18 @@ test('Main menu persists Summary into digest ON/OFF and notifies the active-note
   expect(saveSummaryIntoDigest).toHaveBeenLastCalledWith(false);
 });
 
+test('Main menu offers common date formats and persists the chosen format', async () => {
+  await mount();
+  await press('Main menu');
+  await press('Date format: DD/MM/YYYY');
+  for (const format of ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'DD.MM.YYYY', 'DD-MM-YYYY']) {
+    expect(renderer.root.findAllByType('Text').some(item => item.props.children === `Use ${format}`)).toBe(true);
+  }
+  await press('Use MM/DD/YYYY');
+  expect(saveDateFormat).toHaveBeenCalledWith('MM/DD/YYYY');
+  expect(renderer.root.findAllByType('Text').some(item => item.props.children === 'Date format: MM/DD/YYYY')).toBe(true);
+});
+
 test('Create digest explicitly exports a fresh Summary even with automatic export OFF and opens the native app', async () => {
   loadSummaryIntoDigest.mockResolvedValue(false);
   await mount();
@@ -224,7 +240,7 @@ test('completed pages self-refresh References while scanning without waiting for
     .toContain('Indexing in progress; showing completed pages.');
 });
 
-test('Summary wraps at most fifteen rows using the Tasks title font and readable page links', async () => {
+test('Summary wraps at most fifteen rows using the Tasks title font without any page links', async () => {
   loadDigests.mockResolvedValue({
     '/note.note': {
       updated: 1, references: [],
@@ -243,17 +259,15 @@ test('Summary wraps at most fifteen rows using the Tasks title font and readable
   });
   const links = renderer.root.findAllByType('Pressable').filter(item =>
     String(item.props.accessibilityLabel).startsWith('Open page'));
-  expect(links).toHaveLength(15);
-  for (const link of links) {
-    let row = link.parent;
-    while (row.type !== 'View') row = row.parent;
-    expect(row.props.style.minHeight).toBe(32);
+  expect(links).toHaveLength(0);
+  const rows = renderer.root.findAllByType('View').filter(item => item.props.style?.minHeight === 32);
+  expect(rows).toHaveLength(15);
+  for (const row of rows) {
     const text = row.findAllByType('Text')[0];
     expect(text.props.style[0].fontSize).toBe(20);
     expect(text.props.style[0].lineHeight).toBe(26);
   }
-  await act(async () => links[0].props.onPress());
-  expect(openNotePage).toHaveBeenCalledWith('/note.note', 0);
+  expect(openNotePage).not.toHaveBeenCalled();
 });
 
 test('main menu explains features without a release label or Close button, with a fallback only when the shortcut is hidden', async () => {
@@ -322,6 +336,7 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
       recentDates: Array.from({length: 20}, (_, page) => ({
         date: `2030-01-${String(page + 1).padStart(2, '0')}`,
         title: `A very long preceding headline from earlier pages ${'continued '.repeat(30)}`, page,
+        titlePage: 0,
       })),
       possibleDates: [{date: '2030-01-03', text: 'Review', source: '03/01/30', page: 1, y: 120}],
       confirmedDates: [{date: '2030-01-04', text: 'Deliver', source: '04/01/30', page: 2, y: 180}],
@@ -334,8 +349,8 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
   const rows = renderer.root.findAllByType('View').filter(item => item.props.testID?.startsWith('recent-date-'));
   expect(rows).toHaveLength(15);
   expect(rows.reduce((total, row) => total + row.props.style[1].height, 0)).toBeLessThanOrEqual(610);
-  expect(rows[0].findAllByType('Text')[0].props.children).toBe('2030-01-20');
-  expect(rows[14].findAllByType('Text')[0].props.children).toBe('2030-01-06');
+  expect(rows[0].findAllByType('Text')[0].props.children).toBe('20/01/2030');
+  expect(rows[14].findAllByType('Text')[0].props.children).toBe('06/01/2030');
   for (const row of rows) {
     expect(row.findAllByType('Text')[1].props.numberOfLines).toBe(1);
   }
@@ -344,6 +359,10 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
   expect(link.findByType('Image').props.source.uri).toBe('data:image/png;base64,page-icon');
   await act(async () => link.props.onPress());
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 19);
+  const headline = rows[0].findAllByType('Pressable').find(item =>
+    item.props.accessibilityLabel?.startsWith('Open headline'));
+  await act(async () => headline.props.onPress());
+  expect(openNotePage).toHaveBeenLastCalledWith('/note.note', 0);
 });
 
 test('Tasks opens first regardless of the previous feature, with ordered navigation and gear menu', async () => {

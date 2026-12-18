@@ -1,4 +1,4 @@
-import {createIdleScheduler, referenceIndex, refreshSavedSummary, scanCurrentNote, scanNote, summarizePages, summaryExclusions, summaryLines} from '../src/digests';
+import {createIdleScheduler, mergeIndexCheckpoint, referenceIndex, refreshSavedSummary, scanCurrentNote, scanNote, summarizePages, summaryExclusions, summaryLines} from '../src/digests';
 import {hashGeometry, taskSquareGeometry} from '../src/symbols';
 
 const ok = result => ({success: true, result});
@@ -7,6 +7,8 @@ test('references remain indexed after their handwritten hash has become native g
   const elements = [
     {type: 500, layerNum: 0, textBox: {textContentFull: 'AA7892-5',
       textRect: {left: 100, top: 400, right: 550, bottom: 480}}},
+    {type: 500, layerNum: 0, textBox: {textContentFull: 'ordinary comments',
+      textRect: {left: 730, top: 400, right: 1200, bottom: 480}}},
     ...hashGeometry({x1: 600, y1: 400, x2: 680, y2: 480})
       .map((geometry, i) => ({type: 700, numInPage: i + 1, layerNum: 0, geometry})),
   ];
@@ -15,7 +17,7 @@ test('references remain indexed after their handwritten hash has become native g
     getTitles: async () => ok([]), getPageSize: async () => ok({width: 1404, height: 1872}),
   };
   const digest = await scanNote('/test.note', fileApi, {recycleElement: jest.fn()});
-  expect(digest.pages[0].text).toBe('AA7892-5');
+  expect(digest.pages[0].text).toBe('AA7892-5\nordinary comments');
   expect(digest.references).toEqual([{value: 'AA7892-5', count: 1,
     pages: [{page: 0, text: 'AA7892-5', count: 1, markerOnly: true}]}]);
   expect(digest.referenceLines).toEqual([{page: 0, text: 'AA7892-5 #'}]);
@@ -76,7 +78,7 @@ test('offline summary excludes standalone numeric references as well as bare num
   expect(summary.sentences).toEqual([]);
 });
 
-test('English and French summaries fit fifteen real lines and preserve page links when wrapped', () => {
+test('English and French synopses fit fifteen real lines and retain internal source provenance', () => {
   const pages = Array.from({length: 40}, (_, page) => ({
     page, text: `Projet batterie ${page}: énergie durable et suivi des décisions. Battery planning improves delivery ${page}.`,
   }));
@@ -85,8 +87,9 @@ test('English and French summaries fit fifteen real lines and preserve page link
   expect(summary.lines.length).toBeGreaterThan(0);
   for (const line of summary.lines) {
     expect(line.text.length).toBeLessThanOrEqual(64);
-    expect(pages[line.page].text).toContain(line.text);
   }
+  expect(summary.synopsis).not.toContain('\n');
+  expect(summary.sentences.every(item => pages[item.page].text.includes(item.text))).toBe(true);
   const wrapped = summaryLines([{page: 3, text: 'abcdefghijklmno un projet'}], 5);
   expect(wrapped).toEqual([
     {page: 3, text: 'abcde'}, {page: 3, text: 'fghij'}, {page: 3, text: 'klmno'},
@@ -371,8 +374,126 @@ test('matches title strokes by their bounds when the device omits stroke referen
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.headings).toEqual([{page: 0, text: 'first'}]);
   expect(digest.recentDates).toEqual([{
-    date: '2026-12-09', text: '', page: 1, title: 'second',
+    date: '2026-12-09', text: '', page: 1, title: 'second', titlePage: 0,
   }]);
+});
+
+test('whole-note synopsis has a thematic opening and continuous neutral prose, not a list of excerpts', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'Battery planning improves delivery. I have compared insulation and charging.'},
+    {page: 5, text: 'Battery planning reduces energy demand. We will confirm the training programme.'},
+    {page: 9, text: 'The final review approved independent monitoring.'},
+  ]);
+  expect(summary.synopsis).toMatch(/^This note explores battery planning\./);
+  expect(summary.synopsis).toContain('The author has compared');
+  expect(summary.synopsis).toContain('The team will confirm');
+  expect(summary.synopsis).toContain('independent monitoring');
+  expect(summary.synopsis).not.toContain('\n');
+  expect(summary.lines.length).toBeLessThanOrEqual(15);
+});
+
+test('synopsis topics come from recurring body phrases, never malformed OCR or task-like fragments', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'The engineering team has completed independent technical review.\n' +
+      'See if Jeff is available.\nWe should train our own.\nhe dmf knew est di an aitiu uh d- fallen a unique.'},
+    {page: 1, text: 'The engineering team has confirmed the design.\n' +
+      'TAE still monitored and also in need of workforce.\n- other people could provide training.\n' +
+      'If men put you fell your bsm-tm.cat 8,6m.'},
+  ]);
+  expect(summary.synopsis).toMatch(/^This note explores engineering team\./);
+  expect(summary.synopsis).toContain('independent technical review');
+  expect(summary.synopsis).toContain('confirmed the design');
+  for (const fragment of ['see if', 'train our own', 'dmf', 'also in', 'other people', 'bsm-tm']) {
+    expect(summary.synopsis.toLowerCase()).not.toContain(fragment);
+  }
+});
+
+test('a bare reference marker is retained when ordinary prose follows it', () => {
+  expect(referenceIndex([{page: 0, text: 'Specification # ordinary comments'}]))
+    .toEqual([{value: 'Specification', count: 1, pages: [{page: 0, text: 'Specification', count: 1, markerOnly: true}]}]);
+});
+
+test('synopsis rejects missing subjects, arrow-led actions and trivial modals without using auxiliary verb topics', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'The engineering team has been moved to the main office.\n' +
+      'In er a été me rotate your identifier for continued monitoring.\n' +
+      'Could be.\n↳ The team could obtain extra equipment.'},
+    {page: 1, text: 'The engineering team has been moved following the design review.\n' +
+      'The final report approved independent technical monitoring.'},
+  ]);
+  expect(summary.synopsis).toMatch(/^This note explores engineering team\./);
+  expect(summary.synopsis).toContain('independent technical monitoring');
+  for (const fragment of ['explores been moved', 'In er', 'Could be', '↳', 'extra equipment']) {
+    expect(summary.synopsis).not.toContain(fragment);
+  }
+});
+
+test('synopsis omits imperatives and secondary-clause OCR verbs while retaining the whole-note cable theme', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'Go over the organisation about what are the contents of a meeting.\n' +
+      'Les tuya vont etre le siege de courant intuits entrainent fear participation are plan Messes.\n' +
+      'Plusieurs systems emplient to VFD he plus critique est le DEL.\n' +
+      'Even if they it was not there we would be fine.\n' +
+      'Money wise, we must learn how to spend less.\n' +
+      'The first question tested whether PVC cables fit the conduit.'},
+    {page: 9, text: 'Copper cables can be tested following the design review.\n' +
+      'Life safety functions will fire resistant cables, but other functions potentially.'},
+  ]);
+  expect(summary.synopsis).toMatch(/^This note explores cables\./);
+  expect(summary.synopsis).toContain('PVC cables fit the conduit');
+  expect(summary.synopsis).toContain('Copper cables can be tested');
+  for (const fragment of ['Go over', 'Les tuya', 'Plusieurs systems', 'Even if', 'Money wise', 'potentially']) {
+    expect(summary.synopsis).not.toContain(fragment);
+  }
+  expect(summary.lines.length).toBeLessThanOrEqual(15);
+});
+
+test('synopsis removes inline handwriting arrows and stray bullet punctuation, not source content', () => {
+  const summary = summarizePages([{page: 0,
+    text: 'The report has confirmed the design ↗ and the contractor has approved it ◦ .'}]);
+  expect(summary.synopsis).toContain('The report has confirmed the design and the contractor has approved it.');
+  expect(summary.synopsis).not.toMatch(/[↗◦]/);
+});
+
+test('synopsis topics exclude negation and task-like primary needs', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'The site cables have not moved.\nVFD need an update from the manufacturer.'},
+    {page: 9, text: 'Copper cables have not been tested following the design review.'},
+  ]);
+  expect(summary.synopsis).toMatch(/^This note explores cables\./);
+  expect(summary.synopsis).not.toContain('and not');
+  expect(summary.synopsis).not.toContain('VFD need');
+  expect(summary.synopsis).toContain('have not been tested');
+});
+
+test('typed Supernote headlines label boxed dates without requesting handwriting OCR', async () => {
+  const textBox = (text, left, top, right, bottom) => ({type: 500,
+    textBox: {textContentFull: text, textRect: {left, top, right, bottom}}});
+  const elements = [textBox('Delivery planning', 100, 100, 500, 140),
+    textBox('02/12/2026', 620, 110, 820, 140),
+    {type: 700, geometry: {type: 'GEO_polygon', points: [
+      {x: 600, y: 100}, {x: 900, y: 100}, {x: 900, y: 150}, {x: 600, y: 150},
+    ]}}];
+  const recognizeElements = jest.fn();
+  const digest = await scanNote('/test.note', {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok(elements),
+    getPageSize: async () => ok({width: 1000, height: 1000}),
+    getTitles: async () => ok([{style: 2, X: 100, Y: 100, width: 400, height: 40}]),
+  }, {recognizeElements, recycleElement: jest.fn()});
+  expect(digest.recentDates).toEqual([{date: '2026-12-02', text: '', page: 0,
+    title: 'Delivery planning', titlePage: 0}]);
+  expect(recognizeElements).not.toHaveBeenCalled();
+});
+
+test('partial refresh keeps unscanned saved entries but replaces completed pages and excludes deleted pages', () => {
+  const old = {pages: [{page: 0, text: 'Old'}, {page: 1, text: 'Still saved'}, {page: 2, text: 'Deleted'}],
+    referenceLines: [{page: 0, text: 'Removed #'}, {page: 1, text: 'Retained #'}, {page: 2, text: 'Deleted #'}]};
+  const checkpoint = {totalPages: 2, pages: [{page: 0, text: 'New'}], referenceLines: []};
+  const visible = mergeIndexCheckpoint(old, checkpoint);
+  expect(visible.pages).toEqual([{page: 0, text: 'New'}, {page: 1, text: 'Still saved'}]);
+  expect(visible.referenceLines).toEqual([{page: 1, text: 'Retained #'}]);
+  expect(checkpoint.pages).toHaveLength(1);
+  expect(checkpoint.referenceLines).toEqual([]);
 });
 
 test('a failed page read aborts rather than returning an incomplete digest', async () => {
@@ -707,7 +828,7 @@ test('isolates dates inside a rectangle without adding neighboring body text to 
   expect(commApi.recognizeElements).not.toHaveBeenCalled();
 });
 
-test('boxed dates inherit the latest preceding headline across blank pages, not a title below them', async () => {
+test('boxed dates prefer a same-page headline even below the date and retain its source page', async () => {
   const shape = {type: 700, geometry: {type: 'GEO_polygon', points: [
     {x: 400, y: 100}, {x: 700, y: 100}, {x: 700, y: 150}, {x: 400, y: 150},
   ]}};
@@ -726,8 +847,8 @@ test('boxed dates inherit the latest preceding headline across blank pages, not 
   const commApi = {recognizeElements: async ([stroke]) => ok(stroke.uuid), recycleElement: jest.fn()};
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.recentDates).toEqual([
-    {page: 3, date: '2026-12-06', text: '', title: 'title-2'},
-    {page: 2, date: '2026-12-05', text: '', title: 'title-0'},
+    {page: 3, date: '2026-12-06', text: '', title: 'title-3', titlePage: 3},
+    {page: 2, date: '2026-12-05', text: '', title: 'title-2', titlePage: 2},
   ]);
 });
 

@@ -1,4 +1,4 @@
-import {dateFromLine, dateRectangles, headerLines, possibleDateFromLine, recentDates, straightenDateRectangles} from '../src/dates';
+import {dateFromLine, dateRectangles, formatDate, headerLines, possibleDateFromLine, recentDates, straightenDateRectangles} from '../src/dates';
 
 test.each([
   ['Réunion 05/12/2026 équipe', '2026-12-05'],
@@ -46,7 +46,7 @@ test('groups positioned elements throughout the page, including dates below the 
   expect(lines[0].entries.map(entry => entry.element.id)).toEqual(['a', 'b']);
 });
 
-test('returns fifteen most recent dates with left text, nearest preceding title and page', () => {
+test('returns fifteen most recent dates with left text, nearest headline and page', () => {
   const lines = Array.from({length: 19}, (_, page) => ({
     page, y: 30, text: `Meeting ${String(page + 1).padStart(2, '0')}/12/2026`,
   }));
@@ -57,8 +57,45 @@ test('returns fifteen most recent dates with left text, nearest preceding title 
   ];
   const result = recentDates(lines, titles);
   expect(result).toHaveLength(15);
-  expect(result[0]).toEqual({page: 18, date: '2026-12-19', text: 'Meeting', title: 'Below the date'});
-  expect(result[14].title).toBe('First');
+  expect(result[0]).toEqual({page: 18, date: '2026-12-19', text: 'Meeting', title: 'Below the date', titlePage: 8});
+  expect(result[14].title).toBe('Second');
+});
+
+test('day-first dates sort by year/month/day, not their displayed day or month', () => {
+  const dates = recentDates([
+    {page: 0, y: 10, text: '31/01/2026'},
+    {page: 1, y: 10, text: '02/12/2026'},
+    {page: 2, y: 10, text: '01/02/2027'},
+  ], []);
+  expect(dates.map(item => formatDate(item.date))).toEqual(['01/02/2027', '02/12/2026', '31/01/2026']);
+  expect(dateFromLine('02/12/2026', true, 'MM/DD/YYYY').date).toBe('2026-02-12');
+  expect(dateFromLine('2026-12-02', true, 'MM/DD/YYYY').date).toBe('2026-12-02');
+});
+
+test('a date links to its closest readable headline, including one beside or below it', () => {
+  const result = recentDates([{page: 2, x: 600, y: 500, text: '02/12/2026'}], [
+    {page: 1, y: 900, text: 'Previous page'},
+    {page: 2, x: 600, y: 20, text: 'Far above'},
+    {page: 2, x: 580, y: 510, text: 'Closest'},
+    {page: 2, x: 600, y: 500, text: ''},
+  ]);
+  expect(result[0]).toMatchObject({title: 'Closest', titlePage: 2});
+});
+
+test('a page with no headline uses the nearest page, preferring the preceding page on a tie', () => {
+  const titles = [{page: 0, y: 900, text: 'Distant'}, {page: 4, y: 10, text: 'Next'},
+    {page: 2, y: 900, text: 'Previous'}];
+  expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles)[0])
+    .toMatchObject({title: 'Previous', titlePage: 2});
+  expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles.filter(title => title.page !== 2))[0])
+    .toMatchObject({title: 'Next', titlePage: 4});
+});
+
+test('closest headline uses its full text bounds, not just its top-left corner', () => {
+  expect(recentDates([{page: 0, x: 820, y: 500, text: '02/12/2026'}], [
+    {page: 0, x: 100, y: 480, width: 700, height: 40, text: 'Beside the date'},
+    {page: 0, x: 800, y: 550, width: 100, height: 20, text: 'Further below'},
+  ])[0].title).toBe('Beside the date');
 });
 
 test('prefers isolated boxed dates and does not index text to the right of dates', () => {

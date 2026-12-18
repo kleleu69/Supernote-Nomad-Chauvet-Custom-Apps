@@ -24,7 +24,7 @@ import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
 import {createIdleScheduler, refreshSavedSummary, scanCurrentNote, summaryExclusions} from './src/digests';
 import {loadNoteData, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
-import {loadSummaryIntoDigest} from './src/preferences';
+import {loadSummaryIntoDigest, loadDateFormat} from './src/preferences';
 import {syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
@@ -286,7 +286,7 @@ async function updateNoteDigests(path, force = false) {
         DeviceEventEmitter.emit('boxtodo_changed');
         if (snapshot.pages.length) await refreshSummary(snapshot);
       },
-        contentVersion: () => noteContentVersion},
+        contentVersion: () => noteContentVersion, dateFormat: await loadDateFormat()},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);

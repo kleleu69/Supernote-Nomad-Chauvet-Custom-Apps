@@ -88,3 +88,19 @@ test('invalid digest preferences cannot be overwritten as a successful toggle', 
   await expect(saveSummaryIntoDigest(false)).rejects.toThrow('Invalid saved Summary');
   expect(mockWriteText).not.toHaveBeenCalled();
 });
+
+test('date format defaults to day-first and persists across restart without changing other preferences', async () => {
+  mockText = '{"summaryIntoDigest":false,"lastFeature":"references"}';
+  const preferences = require('../src/preferences');
+  expect(await preferences.loadDateFormat()).toBe('DD/MM/YYYY');
+  await preferences.saveDateFormat('MM/DD/YYYY');
+  jest.resetModules();
+  expect(await require('../src/preferences').loadDateFormat()).toBe('MM/DD/YYYY');
+  expect(JSON.parse(mockText)).toEqual({summaryIntoDigest: false, lastFeature: 'references', dateFormat: 'MM/DD/YYYY'});
+});
+
+test('invalid saved date formats fail explicitly and are not overwritten', async () => {
+  mockText = '{"dateFormat":"unknown"}';
+  await expect(require('../src/preferences').loadDateFormat()).rejects.toThrow('Invalid saved ProducteeV date format');
+  expect(mockWriteText).not.toHaveBeenCalled();
+});

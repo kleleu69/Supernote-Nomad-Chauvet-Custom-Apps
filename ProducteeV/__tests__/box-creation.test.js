@@ -64,7 +64,8 @@ jest.mock('../src/digestStore', () => ({
   loadNoteData: jest.fn(async () => ({digest: null, checkpoint: null, savedSummary: null})),
 }));
 jest.mock('../src/nativeDigests', () => ({syncNativeDigest: mockSyncNativeDigest}));
-jest.mock('../src/preferences', () => ({loadSummaryIntoDigest: jest.fn(async () => true)}));
+jest.mock('../src/preferences', () => ({loadSummaryIntoDigest: jest.fn(async () => true),
+  loadDateFormat: jest.fn(async () => 'DD/MM/YYYY')}));
 
 beforeEach(() => {
   require('../src/preferences').loadSummaryIntoDigest.mockResolvedValue(true);
@@ -254,7 +255,7 @@ test('a native Digest failure is explicit without losing the successfully saved 
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   expect(mockSaveDigest.mock.calls.length).toBe(savedBefore + 1);
-  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', 'Saved OCR summary explains this note.');
+  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', expect.stringContaining('Saved OCR summary explains this note.'));
   expect(ToastAndroid.show).toHaveBeenCalledWith(
     'Summary update failed: Digest permission denied', ToastAndroid.LONG,
   );

@@ -5,9 +5,10 @@ import {loadState, updateState} from './src/store';
 import {counts, noteName, openTasks} from './src/geometry';
 import {completeTrackedTask, formatTasksForShare} from './src/tasks';
 import {loadNoteData, saveNoteSummary} from './src/digestStore';
-import {deriveDigest, refreshSavedSummary, summaryExclusions, SUMMARY_MAX_LINES} from './src/digests';
+import {deriveDigest, mergeIndexCheckpoint, refreshSavedSummary, summaryExclusions, SUMMARY_MAX_LINES} from './src/digests';
 import {openNotePage} from './src/navigation';
-import {PanelView, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest} from './src/preferences';
+import {DateFormat, PanelView, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest, loadDateFormat, saveDateFormat, isDateFormat} from './src/preferences';
+import {DATE_FORMATS, formatDate} from './src/dates';
 import {openNativeDigestApp, syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, getActiveNote, NoteContextChangedError} from './src/noteContext';
 
@@ -23,7 +24,6 @@ type FloatingLauncherModule = {
 
 const floatingLauncher: FloatingLauncherModule | undefined = NativeModules.FloatingLauncher;
 const physicalPixel = 1 / PixelRatio.get();
-const summaryLinkWidth = 32;
 type ActionIcons = {page: string; todo: string};
 const ActionIconsContext = createContext<ActionIcons | null>(null);
 const actionIconsModule: {getIcons: () => Promise<ActionIcons>} | undefined = NativeModules.ActionIcons;
@@ -36,7 +36,7 @@ const features: {key: Feature; title: string; description: string}[] = [
   },
   {
     key: 'dates', title: 'Recent dates',
-    description: 'Draw a rectangle around a date. Recognized date-only boxes are straightened into real rectangles. Browse up to 15 dates, newest first, with the last preceding Supernote title, including titles on earlier pages. Tap the page icon for the source.',
+    description: 'Draw a rectangle around a date. Choose its format here (DD/MM/YYYY by default). Browse up to 15 dates, newest first, with the closest readable headline on the page, or on the nearest page with a headline. Tap the headline or the date’s page icon.',
   },
   {
     key: 'references', title: 'References',
@@ -65,7 +65,8 @@ type Digest = {
   warnings?: {page: number; parts: string[]}[];
   summary?: {lines?: {page: number; text: string}[]; limited: boolean};
   partial?: boolean;
-  recentDates?: {date: string; title: string; page: number}[];
+  cachedPages?: boolean;
+  recentDates?: {date: string; title: string; titlePage?: number; page: number}[];
 };
 
 function fmt(ms: number): string {
@@ -106,10 +107,10 @@ function PageLink({page, onPress, compact = false}: {page: number; onPress: () =
 
 type SummaryLine = {page: number; text: string};
 
-function SummaryRows({lines, onOpen}: {lines: SummaryLine[]; onOpen: (page: number) => void}) {
+function SummaryRows({lines}: {lines: SummaryLine[]}) {
   const [width, setWidth] = useState(0);
   const [measured, setMeasured] = useState<Record<string, string[]>>({});
-  const textWidth = Math.max(0, width - summaryLinkWidth);
+  const textWidth = Math.max(0, width);
   const candidates = lines.slice(0, SUMMARY_MAX_LINES);
   const keys = candidates.map((line, i) => JSON.stringify([textWidth, i, line.page, line.text]));
   const physicalLines = candidates.flatMap((line, i) =>
@@ -140,30 +141,33 @@ function SummaryRows({lines, onOpen}: {lines: SummaryLine[]; onOpen: (page: numb
       {physicalLines.map((line, i) => (
         <View key={`summary-${i}`} style={styles.summaryRow}>
           <Text allowFontScaling={false} numberOfLines={1} style={[styles.summaryText, styles.summaryVisibleText]}>{line.text}</Text>
-          <PageLink compact page={line.page} onPress={() => onOpen(line.page)} />
         </View>
       ))}
     </View>
   );
 }
 
-function RecentDateRows({digest, onOpen}: {digest: Digest; onOpen: (page: number) => void}) {
+function RecentDateRows({digest, onOpen, dateFormat}: {digest: Digest; onOpen: (page: number) => void; dateFormat: DateFormat}) {
   const [height, setHeight] = useState(0);
   const dates = digest.indexVersion !== undefined && digest.indexVersion >= 3 ? digest.recentDates?.slice()
     .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15) : undefined;
   const rowHeight = Math.min(48, Math.floor(height * PixelRatio.get() / 15) * physicalPixel);
   return (
     <View style={styles.dateContent}>
-      <Text style={styles.hint} numberOfLines={1}>Boxed dates · latest 15 · preceding headline · page icon for source</Text>
+      <Text style={styles.hint} numberOfLines={1}>Boxed dates · newest first · closest headline · {dateFormat}</Text>
       {!dates ? <Text style={styles.hint}>Refresh the index for boxed dates and headlines.</Text> : null}
       {dates?.length === 0 ? <Text style={styles.hint}>No boxed dates found.</Text> : null}
       <View style={styles.dateContent} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
         {rowHeight > 0 && dates?.map((item, i) => (
           <View key={`date-${item.page}-${i}`} testID={`recent-date-${i}`} style={[styles.dateRow, {height: rowHeight}]}>
-            <Text style={styles.dateValue} numberOfLines={1}>{item.date}</Text>
-            <Text style={styles.dateHeadline} numberOfLines={1} ellipsizeMode="tail">
-              {item.title || 'No preceding headline'}
-            </Text>
+            <Text style={styles.dateValue} numberOfLines={1}>{formatDate(item.date, dateFormat)}</Text>
+            <Pressable style={styles.dateHeadlineLink} accessibilityRole="button"
+              accessibilityLabel={`Open headline: ${item.title || 'Unavailable'}`}
+              disabled={!item.title} onPress={() => onOpen(item.titlePage ?? item.page)}>
+              <Text style={styles.dateHeadline} numberOfLines={1} ellipsizeMode="tail">
+                {item.title || 'No readable headline'}
+              </Text>
+            </Pressable>
             <PageLink page={item.page} onPress={() => onOpen(item.page)} />
           </View>
         ))}
@@ -188,6 +192,9 @@ export default function App(): React.JSX.Element {
   const [actionIcons, setActionIcons] = useState<ActionIcons | null>(null);
   const [summaryIntoDigest, setSummaryIntoDigest] = useState<boolean | null>(null);
   const [digestOptionBusy, setDigestOptionBusy] = useState(false);
+  const [dateFormat, setDateFormat] = useState<DateFormat>('DD/MM/YYYY');
+  const [dateFormatsOpen, setDateFormatsOpen] = useState(false);
+  const [dateFormatBusy, setDateFormatBusy] = useState(false);
   const creatingDigest = useRef(false);
   const [digestBusy, setDigestBusy] = useState(false);
   const close = useCallback(async () => {
@@ -236,14 +243,17 @@ export default function App(): React.JSX.Element {
       const now = Date.now();
       const scoped = {...s, tasks: s.tasks.filter((task: Task) => task.path === note.path)};
       const {digest: indexed, checkpoint, savedSummary} = await loadNoteData(note.path);
+      const visibleIndex = mergeIndexCheckpoint(indexed, checkpoint);
       await assertActiveNote(note);
       if (version !== refreshVersion.current) return;
       setTasks((openTasks(scoped) as Task[]).slice().sort((a, b) => a.due - b.due));
       const c = counts(scoped, now);
       setSummary({open: c.open, overdue: c.overdue});
       setDigest(indexed || checkpoint || savedSummary ? {
-        ...(checkpoint ? deriveDigest({...checkpoint, updated: 0, summaryPages: []}) : indexed || {updated: 0, references: []}),
+        ...(checkpoint || Array.isArray(indexed?.pages) ? deriveDigest({...visibleIndex, updated: indexed?.updated || 0,
+          summaryPages: []}, [], [], dateFormat) : indexed || {updated: 0, references: []}),
         partial: !!checkpoint,
+        cachedPages: !!checkpoint && !!indexed?.pages?.length,
         summary: savedSummary?.summary,
       } : null);
     } catch (error) {
@@ -256,13 +266,16 @@ export default function App(): React.JSX.Element {
         Alert.alert('ProducteeV', `Could not load tasks: ${String(error)}`);
       }
     }
-  }, []);
+  }, [dateFormat]);
 
   useEffect(() => {
     let active = true;
     loadSummaryIntoDigest()
       .then(enabled => { if (active) setSummaryIntoDigest(enabled); })
       .catch(error => { if (active) Alert.alert('ProducteeV', `Could not read Summary into digest: ${String(error)}`); });
+    loadDateFormat()
+      .then(format => { if (active) setDateFormat(format); })
+      .catch(error => { if (active) Alert.alert('ProducteeV', `Could not read date format: ${String(error)}`); });
     return () => { active = false; };
   }, []);
 
@@ -417,6 +430,23 @@ export default function App(): React.JSX.Element {
       setDigestOptionBusy(false);
     }
   };
+  const chooseDateFormat = async (format: string) => {
+    if (dateFormatBusy) return;
+    if (!isDateFormat(format)) {
+      Alert.alert('ProducteeV', 'Invalid date format.');
+      return;
+    }
+    setDateFormatBusy(true);
+    try {
+      await saveDateFormat(format);
+      setDateFormat(format);
+      setDateFormatsOpen(false);
+    } catch (error) {
+      Alert.alert('ProducteeV', `Could not save date format: ${String(error)}`);
+    } finally {
+      setDateFormatBusy(false);
+    }
+  };
   const createDigest = async () => {
     if (creatingDigest.current) return;
     creatingDigest.current = true;
@@ -474,6 +504,12 @@ export default function App(): React.JSX.Element {
               <Btn label={`Summary into digest: ${summaryIntoDigest === null ? 'Loading' : summaryIntoDigest ? 'ON' : 'OFF'}`}
                 disabled={summaryIntoDigest === null || digestOptionBusy} onPress={toggleSummaryIntoDigest} />
               <Text style={styles.hint}>ON updates the native Digest automatically. OFF keeps Summary only here; Create digest still lets you export it manually. Existing Digests are never deleted.</Text>
+              <Btn label={`Date format: ${dateFormat}`} onPress={() => setDateFormatsOpen(!dateFormatsOpen)} />
+              {dateFormatsOpen ? DATE_FORMATS.map(format => (
+                <Btn key={format} label={`Use ${format}`} disabled={dateFormatBusy}
+                  onPress={() => chooseDateFormat(format)} />
+              )) : null}
+              <Text style={styles.hint}>DD/MM/YYYY is day/month/year (DD/MM/AAAA). The choice controls numeric date recognition and display. Newest dates always come first.</Text>
               {features.map(feature => (
                 <Pressable key={feature.key} accessibilityRole="button" accessibilityLabel={`Open ${feature.title}`}
                   style={styles.featureCard} onPress={() => selectView(feature.key)}>
@@ -523,7 +559,8 @@ export default function App(): React.JSX.Element {
               </Text>
               <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
                 {view === 'summary' ? 'Summary uses saved OCR across the whole note.' :
-                  digest?.partial ? 'Indexing in progress; showing completed pages.' : digest?.updated ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
+                  digest?.cachedPages ? 'Partial index; unscanned pages use the last saved index.' :
+                    digest?.partial ? 'Indexing in progress; showing completed pages.' : digest?.updated ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
                 {view === 'dates' ? ' OCR may miss dates.' : ' OCR may miss text. Open ProducteeV from the note to return here.'}
               </Text>
               {indexProgress?.path === currentPath ? (
@@ -534,9 +571,9 @@ export default function App(): React.JSX.Element {
                   <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
                     Incomplete index: Supernote could not read some content on {digest.warnings.length} page(s). Results may be missing.
                   </Text>
-                  {view !== 'dates' ? <Btn label={showIndexWarnings ? 'Hide incomplete pages' : 'Show incomplete pages'}
+                  {view !== 'dates' && view !== 'summary' ? <Btn label={showIndexWarnings ? 'Hide incomplete pages' : 'Show incomplete pages'}
                     onPress={() => setShowIndexWarnings(!showIndexWarnings)} /> : null}
-                  {view !== 'dates' && showIndexWarnings && digest.warnings.map(warning => (
+                  {view !== 'dates' && view !== 'summary' && showIndexWarnings && digest.warnings.map(warning => (
                     <View key={warning.page} style={styles.row}>
                       <Text style={[styles.hint, styles.rowContent]}>Page {warning.page + 1}: {warning.parts.join(', ')}.</Text>
                       <PageLink page={warning.page} onPress={() => navigateToNotePage(currentPath, warning.page)} />
@@ -570,19 +607,18 @@ export default function App(): React.JSX.Element {
                     disabled={digestBusy || !digest?.summary?.lines?.length || !currentPath}
                     onPress={createDigest} />
                   <Text style={styles.hint}>
-                    About 10–15 lines to understand the whole note, using saved English/French OCR.
+                    A back-cover-style synopsis of the whole note, using saved English/French OCR.
                     Headlines, tasks and references are excluded. Short notes may need fewer lines.
                   </Text>
                   {!digest?.summary?.lines ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
                   {digest?.summary?.lines?.length === 0 ? <Text style={styles.hint}>No eligible saved OCR body text. Run Supernote recognition in Notes, then reopen ProducteeV.</Text> : null}
-                  {digest?.summary?.limited ? <Text style={styles.hint}>Representative passages were selected from across the whole note.</Text> : null}
                   {digest?.summary?.lines ? (
-                    <SummaryRows lines={digest.summary.lines} onOpen={page => navigateToNotePage(currentPath, page)} />
+                    <SummaryRows lines={digest.summary.lines} />
                   ) : null}
                 </View>
               ) : null}
               {view === 'dates' && digest ? (
-                <RecentDateRows digest={digest} onOpen={page => navigateToNotePage(currentPath, page)} />
+                <RecentDateRows digest={digest} dateFormat={dateFormat} onOpen={page => navigateToNotePage(currentPath, page)} />
               ) : null}
             </View>
           )}
@@ -612,7 +648,8 @@ const styles = StyleSheet.create({
   dateContent: {flex: 1, minHeight: 0},
   dateRow: {flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: '#000', overflow: 'hidden'},
   dateValue: {fontSize: 16, color: '#000', width: 102},
-  dateHeadline: {fontSize: 18, color: '#000', flex: 1, minWidth: 0, marginHorizontal: 8},
+  dateHeadlineLink: {flex: 1, minWidth: 0, marginHorizontal: 8},
+  dateHeadline: {fontSize: 18, color: '#000'},
   sidebar: {width: 130, borderLeftWidth: 1, borderColor: '#000', paddingLeft: 8, paddingBottom: 55},
   menuDock: {position: 'absolute', bottom: 0, right: 55},
   hint: {fontSize: 16, color: '#000', marginVertical: 6},
@@ -634,6 +671,6 @@ const styles = StyleSheet.create({
   summaryRow: {minHeight: 32, flexDirection: 'row', alignItems: 'center'},
   summaryText: {fontSize: 20, lineHeight: 26, includeFontPadding: false, color: '#000'},
   summaryVisibleText: {flex: 1},
-  compactPageLink: {width: summaryLinkWidth, alignItems: 'center', justifyContent: 'center', height: 32},
+  compactPageLink: {width: 32, alignItems: 'center', justifyContent: 'center', height: 32},
   compactPageText: {fontSize: 21, includeFontPadding: false, color: '#000'},
 });

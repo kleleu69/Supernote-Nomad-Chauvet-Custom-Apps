@@ -1,4 +1,4 @@
-# ProducteeV 1.4.5 - InkHub submission
+# ProducteeV 1.4.6 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.5
-- **Build:** 33, Release
+- **Version:** 1.4.6
+- **Build:** 39, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.5.snplg`
+- **Plugin package:** `ProducteeV-1.4.6.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -34,19 +34,20 @@ ProducteeV brings four practical views to your Supernote Nomad:
   Numbered markers such as `Project specification #007` also work. Recognized
   handwritten hash marks become neat native geometry.
 - **Recent dates:** Enclose a date including its year in a rectangle. ProducteeV
-  straightens recognized date borders and pairs dates with the latest preceding
-  Supernote headline, including headlines on earlier pages. Up to 15 newest
-  dates fit on one screen.
+  straightens recognized date borders and pairs dates with the closest readable
+  Supernote headline on the page, falling back to the nearest titled page. Tap a headline
+  to open its source. Main menu offers common date formats, defaulting to
+  DD/MM/YYYY (DD/MM/AAAA). Up to 15 newest dates fit on one screen.
 - **Summary and native Digest:** An offline English/French summarizer condenses
-  representative body passages across the note into about 10–15 prose lines,
+  body material across the whole note into a back-cover-style synopsis of about 10–15 lines,
   excluding recognized headlines, tasks and references. It reads OCR already
   saved by Supernote, never running new page recognition, and uses the Tasks
-  font size. Main menu's **Summary into digest: ON/OFF** controls automatic
+  font size, without page links. Main menu's **Summary into digest: ON/OFF** controls automatic
   export (initially ON). OFF keeps Summary local and never deletes existing
   native entries. **Create digest** works in either mode: it creates or updates
   the note's managed entry and opens the native Digest app.
 
-Inline page icons return to the original pages from the plugin. A square
+Inline page icons in Tasks, Recent dates and References return to their source pages. A square
 shortcut at the bottom right folds and unfolds the panel. The gear immediately
 to its left appears only while the panel is displayed in Notes and opens
 Main menu, which contains the Floating icon option. The shortcut is 20% smaller.
@@ -55,6 +56,25 @@ Summary. Features refresh in that order without opening their tabs.
 Unchanged notes reuse their saved index and interrupted scans resume.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.6
+
+- Persistent common date-format choices, defaulting to day/month/year.
+- Calendar-value sorting and nearest readable headline links, including
+  same-page headlines beside or below a date.
+- Typed headline support and bare-hash references retained despite ordinary text
+  to their right; multiple markers do not reuse earlier labels.
+- Partial refresh retains explicitly labelled cached entries from unscanned pages.
+- One continuous whole-note synopsis with a thematic opening, without source links.
+- Stricter prose selection omits imperatives, arrow-led actions, missing-subject
+  or late-predicate OCR fragments and trivial modal phrases. Auxiliary verbs
+  cannot become synopsis topics; recurring body concepts supply a thematic opening.
+- Private indexes, checkpoints and diagnostic logs avoid repeated Supernote
+  uploads during indexing. The legacy MyStyle index migrates once and is kept
+  untouched; a later cloud copy cannot overwrite a private checkpoint.
+- Supernote sync remains enabled and note-write safety checks are unchanged.
+  Actual note saves still sync normally; no supported SDK sync-pause API exists.
+- Older detection caches are rebuilt once; existing tasks and preferences are retained.
 
 ### What's new in 1.4.5
 
@@ -175,7 +195,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.5.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.6.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

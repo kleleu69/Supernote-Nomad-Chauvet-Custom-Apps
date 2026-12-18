@@ -52,7 +52,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.5** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.6** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -70,7 +70,11 @@ page counts restart safely; **Refresh index** also discards saved progress.
 After switching apps, reopen ProducteeV to resume retained progress; an automatic
 return-only wakeup depends on the host delivering foreground lifecycle events.
 Completed-page checkpoints refresh the visible dates and references while the
-rest of the note is still being indexed. Native Digest exports use the whole
+rest of the note is still being indexed. Unscanned pages retain the last saved
+index, explicitly labelled as cached, until their new detection replaces it.
+Out-of-range pages are never retained after pages are deleted.
+The renewed detection rules require a one-time rebuild of older checkpoints;
+task data is not reset. Native Digest exports use the whole
 note's saved OCR, not partial detection text. Refresh work is event-driven and ordered:
 Tasks synchronize first; each page processes tracked squares, Recent dates,
 then References; Summary gathers saved Supernote OCR after the first completed
@@ -116,7 +120,9 @@ privileged Nomad plugin host hide the launcher and cancel note work when leaving
 the Notes editor or turning the screen off. Returning to the editor restores it
 if enabled. Cached SDK file paths cannot activate the plugin over another app.
 Unsupported foreground monitoring fails closed, with an explicit error.
-References accept text followed by a trailing `#`, such as `AA7892-5 #`.
+References accept text followed by `#`, such as `AA7892-5 #`.
+Ordinary text to its right does not discard the reference. Multiple markers
+on a handwritten line each use only the label between the previous marker and themselves.
 Numbered markers still work: `Project specification #007` indexes the label
 under `#007`, preserving leading zeros, occurrence counts and source-page links.
 Ordinary numbers and standalone markers with no text to their left are ignored.
@@ -131,7 +137,7 @@ even when its checkmark extends above the box. Existing untracked boxes are
 tidied without retroactively creating To-Do items. Native title/link strokes
 and square-looking letters within words are not converted.
 
-Summary uses a small offline extractive AI/NLP summarizer: bilingual
+Summary uses a small offline grounded AI/NLP summarizer: bilingual
 English/French word-frequency and novelty ranking selects representative body
 passages across the whole note, excluding recognized headlines, tasks (including
 completed tasks), and references. Short, heading-like fragments are omitted;
@@ -139,8 +145,13 @@ substantive fragments are phrased as prose without inventing facts. Wrapped
 English/French clauses are reconstructed before ranking, with preference for
 verb-bearing body prose; incomplete endings and over-budget sentences are omitted
 rather than disguised as complete sentences.
-Substantial notes are condensed into about 10–15 lines,
-using the same 20-point font as Tasks, with source-page links and scrolling.
+Selected material is composed into one back-cover-style synopsis, with a thematic
+opening and neutral prose, rather than a list of excerpts. It covers the whole
+note at once, not the currently open page. Substantial notes are condensed into
+about 10–15 lines, using the same 20-point font as Tasks. Summary has no source-page
+links, including in incomplete-page warnings. Other features retain their links.
+The synopsis is grounded in saved OCR, not a generative language model; OCR errors
+and unsupported subject matter can still limit coherence.
 Short notes are not padded with fabricated text. It reads only Supernote's
 already-saved `RECOGNTEXT` blocks; it never launches page OCR. Recognize pages
 in Notes first. Pages without saved OCR contribute no text, and the panel
@@ -155,8 +166,16 @@ independent page metadata concurrently, shares stroke samples across detections,
 loads the saved index/checkpoint/Summary together, and saves geometry once per
 changed page while preserving completed-page checkpoints.
 Review OCR has been removed. Existing saved corrections are retained for
-compatibility. Recognized text and indexes remain local, separate from tasks,
-in `MyStyle/producteev-digests.json`. Refresh older indexes to use the new rules.
+compatibility. Recognized text, indexes and completed-page checkpoints now use
+the plugin host's private ProducteeV storage, separate from task state.
+The old `MyStyle/producteev-digests.json` is copied exactly once when no private
+index exists, then retained untouched as a legacy backup. Later cloud copies
+cannot replace the private index. Diagnostic logs also use private storage.
+This avoids syncing generated checkpoints and temporary files on every page;
+it does not disable Supernote sync or bypass note-change checks. Actual note
+saves still trigger normal sync. The SDK provides no supported sync-pause API.
+Private caches survive plugin restarts, but may need rebuilding after host data
+is cleared. Refresh older indexes to use the new detection rules.
 If Supernote cannot recognize a reference label, boxed date, or title, indexing
 continues and the panel shows an incomplete count; select **Show incomplete
 pages** for details.
@@ -166,13 +185,20 @@ contains only a valid date, its handwritten border is replaced with a thin,
 black, native rectangle; the date handwriting is not changed. Other boxes and
 ambiguous OCR numbers are left untouched. Indexing now makes these targeted
 shape edits to the current note, saving them before reading the next page.
-Each date is paired with the latest preceding Supernote title (any title style),
-including titles on earlier pages; a title below a date does not label that date.
+Each date is paired with the closest readable Supernote headline on its page
+(any title style), including a headline beside or below the date. If the page
+has no readable headline, the nearest page with a readable headline is used,
+preferring the preceding page on a tie.
+Tap a headline to open its page; the separate page icon opens the boxed date's page.
 Up to 15 newest dates fit on one screen with single-line, ellipsized headlines
 and source-page icons. Unboxed dates and separate OCR suggestion rows are no
 longer displayed. Existing correction data is preserved for compatibility.
-Dates must include a year; UK/French numeric dates and English/French month
-names are supported. Refresh older indexes to apply the boxed-date rules.
+Dates must include a year. Main menu's **Date format** defaults to **DD/MM/YYYY**
+(DD/MM/AAAA) and offers **MM/DD/YYYY**, **YYYY-MM-DD**, **DD.MM.YYYY** and **DD-MM-YYYY**.
+The saved choice controls numeric interpretation and display. ISO dates and
+English/French month names remain unambiguous. Dates are always sorted by their
+normalized calendar value, newest first, never by the formatted string.
+Changing format reinterprets saved date text without running OCR again.
 Use the floating icon or the note's plugin toolbar to return to the indexes.
 
 Main menu contains **Summary into digest: ON/OFF**, initially ON for upgrade
