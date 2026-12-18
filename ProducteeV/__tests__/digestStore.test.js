@@ -40,6 +40,18 @@ test('creates a new index when the file is absent', async () => {
   );
 });
 
+test('loads the active index, checkpoint and Summary consistently with one file read', async () => {
+  const digest = {updated: 2};
+  const checkpoint = {pages: [{page: 0, text: 'Completed'}]};
+  const savedSummary = {summary: {lines: [{page: 0, text: 'Body'}]}, revision: 'revision'};
+  mockReadText.mockResolvedValue(JSON.stringify({
+    '/note.note': digest, __scanCheckpoints: {'/note.note': checkpoint},
+    __savedOcrSummaries: {'/note.note': savedSummary},
+  }));
+  expect(await require('../src/digestStore').loadNoteData('/note.note')).toEqual({digest, checkpoint, savedSummary});
+  expect(mockReadText).toHaveBeenCalledTimes(1);
+});
+
 test('serializes concurrent index updates so neither note is lost', async () => {
   let contents = null;
   mockReadText.mockImplementation(async () => contents);
@@ -112,7 +124,7 @@ test('corrections update references and summaries and survive identical rescans'
     await saveOcrCorrection('/note', 0, 'Reference #12.', null, 'Reference #123.');
     let digest = JSON.parse(contents)['/note'];
     expect(digest.references[0].value).toBe('123');
-    expect(digest.summary.sentences[0].text).toBe('Reference #123.');
+    expect(digest.summary.sentences).toEqual([]);
     await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'Reference #12.'}], headings: []});
     digest = JSON.parse(contents)['/note'];
     expect(digest.corrections[0].text).toBe('Reference #123.');

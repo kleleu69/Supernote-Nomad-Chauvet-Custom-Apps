@@ -126,7 +126,7 @@ export function recentDates(lines, titles) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15);
 }
 
-export async function dateRectangles(elements, size, onUnavailable) {
+export async function dateRectangles(elements, size, onUnavailable, pointsCache) {
   const rectangles = [];
   for (const element of elements) {
     let points;
@@ -137,7 +137,7 @@ export async function dateRectangles(elements, size, onUnavailable) {
       const box = bounds(element);
       if (!box || box.x2 - box.x1 < 1.4 * (box.y2 - box.y1) ||
           box.y2 - box.y1 < 12 || box.y2 - box.y1 > size.height / 5) continue;
-      points = await readStrokePoints(element, size, onUnavailable);
+      points = await readStrokePoints(element, size, onUnavailable, pointsCache);
     }
     if (!Array.isArray(points) || points.length < 4) continue;
     const box = bboxOfPoints(points);

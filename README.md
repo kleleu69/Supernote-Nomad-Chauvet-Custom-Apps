@@ -52,7 +52,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.4** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.5** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -70,8 +70,8 @@ page counts restart safely; **Refresh index** also discards saved progress.
 After switching apps, reopen ProducteeV to resume retained progress; an automatic
 return-only wakeup depends on the host delivering foreground lifecycle events.
 Completed-page checkpoints refresh the visible dates and references while the
-rest of the note is still being indexed. Partial detection results are not
-exported to the native Digest app. Refresh work is event-driven and ordered:
+rest of the note is still being indexed. Native Digest exports use the whole
+note's saved OCR, not partial detection text. Refresh work is event-driven and ordered:
 Tasks synchronize first; each page processes tracked squares, Recent dates,
 then References; Summary gathers saved Supernote OCR after the first completed
 checkpoint, without waiting for the remaining pages. Features refresh
@@ -132,8 +132,14 @@ tidied without retroactively creating To-Do items. Native title/link strokes
 and square-looking letters within words are not converted.
 
 Summary uses a small offline extractive AI/NLP summarizer: bilingual
-English/French word-frequency ranking selects existing passages rather than
-inventing text. In the plugin panel, the summary contains at most 30 lines,
+English/French word-frequency and novelty ranking selects representative body
+passages across the whole note, excluding recognized headlines, tasks (including
+completed tasks), and references. Short, heading-like fragments are omitted;
+substantive fragments are phrased as prose without inventing facts. Wrapped
+English/French clauses are reconstructed before ranking, with preference for
+verb-bearing body prose; incomplete endings and over-budget sentences are omitted
+rather than disguised as complete sentences.
+Substantial notes are condensed into about 10–15 lines,
 using the same 20-point font as Tasks, with source-page links and scrolling.
 Short notes are not padded with fabricated text. It reads only Supernote's
 already-saved `RECOGNTEXT` blocks; it never launches page OCR. Recognize pages
@@ -143,7 +149,11 @@ for boxed dates, titles and reference labels, not whole-page handwriting.
 Summary generation and storage are separate from detection checkpoints: a
 detection failure cannot prevent reading saved OCR, and a Summary failure cannot
 discard a successful index. No note content
-is sent to an external AI service.
+is sent to an external AI service. Unchanged note revisions and exclusions reuse
+the saved Summary without rereading OCR or rewriting the index. Indexing reads
+independent page metadata concurrently, shares stroke samples across detections,
+loads the saved index/checkpoint/Summary together, and saves geometry once per
+changed page while preserving completed-page checkpoints.
 Review OCR has been removed. Existing saved corrections are retained for
 compatibility. Recognized text and indexes remain local, separate from tasks,
 in `MyStyle/producteev-digests.json`. Refresh older indexes to use the new rules.
@@ -165,14 +175,20 @@ Dates must include a year; UK/French numeric dates and English/French month
 names are supported. Refresh older indexes to apply the boxed-date rules.
 Use the floating icon or the note's plugin toolbar to return to the indexes.
 
-Each note with a nonempty saved-OCR Summary also gets one
-ProducteeV-managed entry in Supernote's native **Digest** app. Subsequent
+Main menu contains **Summary into digest: ON/OFF**, initially ON for upgrade
+compatibility. ON gives each note with a nonempty saved-OCR Summary one
+ProducteeV-managed entry in Supernote's native **Digest** app. OFF stops
+automatic writes without deleting existing entries; Summary stays available
+inside ProducteeV. The **Create digest** button in Summary works in either
+mode: it refreshes the saved-OCR Summary, creates or updates the managed native
+entry, and opens the installed Digest app. It does not select a particular
+native editing screen. Subsequent
 Summary refreshes update that entry using the note's stable file identity instead of
 creating another entry. Ownership is stored separately from the plugin index,
 so resetting the index does not delete or duplicate native digests. Existing
-manual Digest entries are not edited or deleted. A generated entry found to
-have changed outside ProducteeV is reported as a conflict rather than silently
-overwritten. Native synchronization failures leave the plugin index available
+manual Digest entries are not edited or deleted. The plugin-managed entry's
+body is replaced on refresh, so edits to that generated body may be overwritten.
+Identity/readback conflicts and native synchronization failures leave the plugin index available
 and are reported explicitly.
 
 Open the generated overview in Digest to read it using Supernote's native text

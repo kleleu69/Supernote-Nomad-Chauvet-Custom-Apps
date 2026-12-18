@@ -59,69 +59,208 @@ const COMMON_WORDS = new Set((
 ).split(' '));
 
 function words(text) {
-  return text.toLocaleLowerCase().split(/[\s.,!?;:()[\]{}"'’“”«»…、。！？/\\-]+/)
-    .filter(word => word.length > 1 && !/^\d+$/.test(word) && !COMMON_WORDS.has(word));
+  const terms = new Set();
+  for (const word of text.toLowerCase().split(/[\s.,!?;:()[\]{}"'’“”«»…、。！？/\\-]+/)) {
+    if (word.length < 2 || COMMON_WORDS.has(word)) continue;
+    if (word[0] >= '0' && word[0] <= '9' && /^\d+$/.test(word)) continue;
+    terms.add(word);
+  }
+  return [...terms];
 }
 
-export function summarizePages(pages) {
+export const SUMMARY_MODEL_VERSION = 3;
+export const SUMMARY_MAX_LINES = 15;
+const SUMMARY_VERBS = /(?:^|[^a-zà-ÿ])(?:is|are|was|were|has|have|had|will|must|should|can|could|would|cannot|improves?|reduces?|increases?|requires?|supports?|provides?|explains?|saves?|lasts?|includes?|means?|gives?|creates?|uses?|needs?|helps?|shows?|remains?|cancels?|completed|confirmed|rejected|accepted|released|failed|closed|cancelled|approved|fell|rose|est|sont|était|étaient|été|sera|seront|doit|doivent|peut|peuvent|améliore|améliorent|réduit|réduisent|permet|permettent|comprend|comprennent|présente|présentent|concerne|concernent|validé|évalue|évaluent|prévoit|vise|reste)(?=$|[^a-zà-ÿ])/i;
+const SUMMARY_INCOMPLETE_WORDS = new Set(
+  'to of for with and or on because the a an our my your own another pour de du des avec et ou le la les un une à'.split(' '));
+
+function incompleteSummaryEnding(text) {
+  return SUMMARY_INCOMPLETE_WORDS.has(text.slice(text.lastIndexOf(' ') + 1).toLowerCase());
+}
+
+function summaryKey(text) {
+  return text.normalize('NFKC').toLowerCase().replace(/[^\wÀ-ÿ]+/g, ' ').trim();
+}
+
+export function summaryExclusions(indexes, tasks) {
+  const excluded = indexes.filter(Boolean).flatMap(item => [
+    ...(item.headings || []), ...(item.dateTitles || []),
+    ...(item.referenceLines || []).map(reference => ({
+      page: reference.page, text: reference.text.replace(/\s*#.*$/, ''),
+    })),
+  ]).concat(tasks.map(task => ({page: task.page0, text: task.title})));
+  return [...new Map(excluded.map(item => [JSON.stringify([item.page, summaryKey(item.text)]), item])).values()];
+}
+
+export function summarizePages(pages, exclusions = []) {
   const candidates = [];
   const seen = new Set();
-  let limited = false;
-  for (const {page, text} of pages) {
-    const lines = String(text).replace(/([.!?。！？])(?=\s|$)/g, '$1\n').split(/\r?\n/);
-    for (const line of lines) {
-      const sentence = line.replace(/\s+/g, ' ').trim();
-      if (!sentence) continue;
-      const terms = [...new Set(words(sentence))];
-      if (!terms.length) continue;
-      const key = sentence.toLocaleLowerCase();
-      if (seen.has(key)) continue;
-      if (candidates.length === 2000) {
-        limited = true;
-        break;
-      }
-      seen.add(key);
-      candidates.push({page, text: sentence, terms});
+  const excluded = new Map();
+  for (const item of exclusions) {
+    if (!excluded.has(item.page)) excluded.set(item.page, new Set());
+    excluded.get(item.page).add(summaryKey(item.text));
+    for (const part of item.text.replace(/([.!?。！？])(?=\s|$)/g, '$1\n').split(/\r?\n/)) {
+      excluded.get(item.page).add(summaryKey(part));
     }
-    if (limited) break;
+  }
+  let limited = false;
+  for (let p = 0; p < pages.length; p++) {
+    const {page, text} = pages[p];
+    const passages = [];
+    const band = Math.min(4, Math.floor(p * 5 / Math.max(1, pages.length)));
+    const excludedPage = excluded.get(page);
+    const paragraphs = [];
+    let pending = '';
+    let previousLine = '';
+    for (const line of String(text).replace(/[^\S\n]+/g, ' ').split('\n')) {
+      const clean = line.trim();
+      if (!clean || excludedPage?.has(summaryKey(clean)) ||
+          /#(?:\s*\d+|\s*$)|^\s*(?:[-*]\s*)?(?:\[[ xX✓]\]|[☐☑☒✓✔])/u.test(clean) ||
+          /^(?:ref(?:erence)?|référence)\s+[\w.-]*\d[\w.-]*[.!]?$/i.test(clean)) {
+        if (pending) paragraphs.push(pending);
+        pending = '';
+        previousLine = '';
+        continue;
+      }
+      if (pending && !/[.!?。！？]$/.test(previousLine) &&
+          (/^[a-zà-ÿ]/u.test(clean) || incompleteSummaryEnding(previousLine)) &&
+          !/^[-*•→]/u.test(clean)) pending += ` ${clean}`;
+      else {
+        if (pending) paragraphs.push(pending);
+        pending = clean;
+      }
+      previousLine = clean;
+    }
+    if (pending) paragraphs.push(pending);
+    const normalized = paragraphs.join('\n').replace(/([.!?。！？])(?=\s|$)/g, '$1\n');
+    for (const sentence of normalized.split('\n')) {
+      const passage = sentence.trim();
+      if (!passage || passage.length > 56 * SUMMARY_MAX_LINES || excludedPage?.has(summaryKey(passage))) continue;
+      const punctuated = /[.!?。！？]$/.test(passage);
+      if (!punctuated && incompleteSummaryEnding(passage)) continue;
+      let space = passage.indexOf(' ');
+      let wordCount = 1;
+      while (space !== -1 && wordCount < 4) {
+        wordCount++;
+        space = passage.indexOf(' ', space + 1);
+      }
+      const substantive = wordCount === 4;
+      const hasVerb = !substantive && SUMMARY_VERBS.test(passage);
+      if (!substantive && !hasVerb) continue;
+      const key = passage.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      passages.push({passage, punctuated, hasVerb, key});
+    }
+    // Spread the bounded budget across the whole note, not just its first pages.
+    const quota = Math.floor(600 * (p + 1) / pages.length) - Math.floor(600 * p / pages.length);
+    if (passages.length > quota) limited = true;
+    const take = Math.min(quota, passages.length);
+    for (let i = 0; i < take; i++) {
+      const index = passages.length <= quota ? i :
+        Math.floor((quota === 1 ? 0.5 : i / (quota - 1)) * (passages.length - 1));
+      const {passage, punctuated, hasVerb, key} = passages[index];
+      const terms = words(key);
+      if (!terms.length) continue;
+      const verbal = hasVerb || SUMMARY_VERBS.test(passage);
+      let rendered = passage;
+      if (!punctuated) {
+        if (verbal) rendered = `${passage}.`;
+        else {
+          const french = /\b(?:le|la|les|des|du|pour|avec|et|une|dans)\b|[éèêàçù]/i.test(passage);
+          const fragment = passage.replace(/^[A-ZÀ-Þ](?=[a-zà-ÿ])/, letter => letter.toLowerCase());
+          rendered = french ? `La note aborde le thème « ${fragment} ».` : `The note discusses ${fragment}.`;
+        }
+      }
+      candidates.push({page, text: rendered, terms, band, confidence: verbal ? 1 : 0.2});
+    }
   }
   const counts = new Map();
   for (const candidate of candidates) {
     for (const word of candidate.terms) counts.set(word, (counts.get(word) || 0) + 1);
   }
-  const ranked = candidates.map((candidate, index) => ({
-    ...candidate,
-    index,
-    score: candidate.terms.reduce((sum, word) => sum + (counts.get(word) || 0), 0) /
-      Math.max(1, candidate.terms.length) + 1 / (index + 2),
-  }));
-  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  let budget = 30;
-  const selected = [];
+  const weights = counts;
+  for (const [term, count] of counts) weights.set(term, Math.log1p(count));
+  const ranked = candidates;
+  for (let index = 0; index < ranked.length; index++) {
+    const candidate = ranked[index];
+    const minNeeded = Math.ceil(candidate.text.length / 56);
+    candidate.index = index;
+    candidate.selected = false;
+    candidate.needed = 0;
+    candidate.cost = 0;
+    candidate.minNeeded = minNeeded;
+    candidate.minCost = Math.sqrt(minNeeded);
+    candidate.novel = candidate.terms.length;
+    candidate.score = candidate.terms.reduce((sum, word) => sum + weights.get(word), 0) /
+      Math.sqrt(candidate.terms.length);
+  }
+  const postings = new Map();
   for (const candidate of ranked) {
-    const needed = summaryLines([candidate]).length;
-    if (needed > budget && selected.length) continue;
-    selected.push(candidate);
-    budget -= Math.min(needed, budget);
-    if (!budget) break;
+    for (const term of candidate.terms) {
+      if (!postings.has(term)) postings.set(term, []);
+      postings.get(term).push(candidate);
+    }
+  }
+  const covered = new Set();
+  const bands = new Set();
+  let budget = SUMMARY_MAX_LINES;
+  const selected = [];
+  while (budget > 0) {
+    let best;
+    let bestScore = -Infinity;
+    for (const candidate of ranked) {
+      if (candidate.selected || candidate.minNeeded > budget || candidate.needed > budget) continue;
+      const novelty = candidate.novel / candidate.terms.length;
+      if (!novelty && bands.has(candidate.band)) continue;
+      const weighted = (candidate.score * (0.3 + novelty) + (bands.has(candidate.band) ? 0 : 3)) *
+        candidate.confidence;
+      // Character count is a lower bound; only contenders need exact wrapping.
+      if (weighted / candidate.minCost <= bestScore) continue;
+      if (!candidate.needed) {
+        candidate.needed = wrapSummary([candidate], 56, SUMMARY_MAX_LINES + 1).length;
+        candidate.cost = Math.sqrt(candidate.needed);
+      }
+      if (candidate.needed > budget) continue;
+      const score = weighted / candidate.cost;
+      if (score > bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    if (!best) break;
+    best.selected = true;
+    selected.push(best);
+    for (const term of best.terms) {
+      if (!covered.has(term)) {
+        covered.add(term);
+        for (const candidate of postings.get(term)) candidate.novel--;
+      }
+    }
+    bands.add(best.band);
+    budget -= best.needed;
   }
   const sentences = selected.sort((a, b) => a.index - b.index)
-    .map(({page, text}) => ({page, text: text.length > 600 ? `${text.slice(0, 600).trimEnd()}…` : text}));
-  return {sentences, lines: summaryLines(sentences), limited};
+    .map(({page, text}) => ({page, text}));
+  return {modelVersion: SUMMARY_MODEL_VERSION, sentences, lines: summaryLines(sentences), limited};
 }
 
-export function summaryLines(sentences, width = 64) {
+export function summaryLines(sentences, width = 56) {
   if (!Number.isInteger(width) || width < 1) throw new Error('Invalid summary line width');
+  return wrapSummary(sentences, width, SUMMARY_MAX_LINES);
+}
+
+function wrapSummary(sentences, width, maxLines) {
   const lines = [];
   for (const sentence of sentences) {
     let remaining = sentence.text.trim();
-    while (remaining && lines.length < 30) {
+    while (remaining && lines.length < maxLines) {
       let end = remaining.length <= width ? remaining.length : remaining.lastIndexOf(' ', width);
       if (end < 1) end = Math.min(width, remaining.length);
       lines.push({page: sentence.page, text: remaining.slice(0, end)});
       remaining = remaining.slice(end).trimStart();
     }
-    if (lines.length === 30) break;
+    if (lines.length === maxLines) break;
   }
   return lines;
 }
@@ -206,7 +345,7 @@ function validateCheckpoint(checkpoint) {
   }
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint} = {}) {
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete} = {}) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (checkpoint) validateCheckpoint(checkpoint);
@@ -229,10 +368,15 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   if (onProgress) onProgress(pages.length, count);
   for (let page = pages.length; page < count; page++) {
     if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
-    const elements = result(await fileApi.getElements(page, path), `Page ${page + 1}`);
+    const [elementResponse, titleResponse] = await Promise.allSettled([
+      fileApi.getElements(page, path), fileApi.getTitles(path, [page]),
+    ]);
+    if (elementResponse.status === 'rejected') throw elementResponse.reason;
+    const elements = result(elementResponse.value, `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
     try {
-      const titles = result(await fileApi.getTitles(path, [page]), `Titles on page ${page + 1}`);
+      if (titleResponse.status === 'rejected') throw titleResponse.reason;
+      const titles = result(titleResponse.value, `Titles on page ${page + 1}`);
       if (!Array.isArray(titles)) throw new Error(`Invalid titles on page ${page + 1}`);
       let strokes = elements.filter(element => element && element.type === 0);
       const textBoxes = elements
@@ -272,9 +416,10 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         if (typeof text !== 'string') throw new Error(`Invalid recognition result on page ${page + 1}`);
         return text;
       };
-      const rectangles = size ? await dateRectangles(elements, size, message => warn(`date borders: ${message}`)) : [];
+      const pointsCache = new Map();
+      const rectangles = size ? await dateRectangles(elements, size, message => warn(`date borders: ${message}`), pointsCache) : [];
       const protectedNums = new Set(titles.flatMap(title => title?.controlTrailNums || []));
-      const symbols = size ? await pageSymbols(elements, size, protectedNums, message => warn(`symbols: ${message}`)) : {hashes: [], squares: []};
+      const symbols = size ? await pageSymbols(elements, size, protectedNums, message => warn(`symbols: ${message}`), pointsCache) : {hashes: [], squares: []};
       const outlines = new Set(rectangles.map(rectangle => rectangle.element));
       const hashParts = new Set(symbols.hashes.flatMap(hash => hash.elements));
       const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
@@ -363,6 +508,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       }
     }
     if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
+    if (onPageComplete) await onPageComplete(page);
     await saveCheckpoint();
     if (onProgress) onProgress(page + 1, count);
   }
@@ -374,16 +520,28 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   });
 }
 
-export async function refreshSavedSummary(path, savedOcr, native, assertCurrent, storeSummary, onSummary) {
+export async function refreshSavedSummary(path, savedOcr, native, assertCurrent, storeSummary, onSummary, {cached, exclusions = []} = {}) {
   await assertCurrent();
   const revision = await native.noteRevision(path);
+  const exclusionKey = JSON.stringify(exclusions.map(item => [item.page, summaryKey(item.text)]).sort());
+  if (cached?.revision === revision && cached.summary?.modelVersion === SUMMARY_MODEL_VERSION &&
+      cached.summary.exclusionKey === exclusionKey) {
+    if (!Array.isArray(cached.summary.lines) || cached.summary.lines.length > SUMMARY_MAX_LINES ||
+        !cached.summary.lines.every(line => Number.isInteger(line.page) && line.page >= 0 && typeof line.text === 'string')) {
+      throw new Error('Invalid cached ProducteeV Summary.');
+    }
+    await assertCurrent();
+    if (revision !== await native.noteRevision(path)) throw new Error('The note changed while reading saved OCR');
+    await onSummary(cached.summary);
+    return cached.summary;
+  }
   const pages = await savedOcr.readPages(path);
   if (!Array.isArray(pages) || !pages.every((page, i) => page?.page === i && typeof page.text === 'string')) {
     throw new Error('Invalid saved Supernote OCR pages');
   }
   await assertCurrent();
   if (revision !== await native.noteRevision(path)) throw new Error('The note changed while reading saved OCR');
-  const summary = summarizePages(pages);
+  const summary = {...summarizePages(pages, exclusions), exclusionKey};
   await storeSummary(path, summary, revision);
   await assertCurrent();
   await onSummary(summary);
@@ -416,6 +574,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   };
   const reusable = !force && previous?.indexVersion === 4 && previous.revision === revision &&
     Array.isArray(previous.pages);
+  let geometryChanged = false;
   const updateCheckpointRevision = async () => {
     // A concurrent pen edit must not make earlier page recognition look current.
     if (inkVersion !== contentVersion()) throw new Error('The note changed while saving geometry; try again');
@@ -426,19 +585,8 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   };
   const digest = reusable ? previous :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
-      // Save each targeted shape edit before continuing to read the note file.
-      for (const rectangle of rectangles) {
-        await straightenDateRectangles([rectangle], page, commApi, checkCurrent);
-        if (version !== activityVersion() || await currentPath() !== path) {
-          throw new Error('The note changed while straightening a date rectangle');
-        }
-        if (result(await noteApi.saveCurrentNote(), 'Save straightened rectangle') !== true) {
-          throw new Error('Could not save the straightened date rectangle');
-        }
-        revision = await native.noteRevision(path);
-        await updateCheckpointRevision();
-        if (version !== activityVersion()) throw new Error('The note changed while straightening a date rectangle');
-      }
+      await straightenDateRectangles(rectangles, page, commApi, checkCurrent);
+      geometryChanged = true;
     }, async (page, symbols) => {
       const changes = [...symbols.hashes, ...symbols.squares].flatMap(symbol => symbol.changes);
       if (changes.length) {
@@ -446,11 +594,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
         if (version !== activityVersion() || await currentPath() !== path) {
           throw new Error('The note changed while straightening note symbols');
         }
-        if (result(await noteApi.saveCurrentNote(), 'Save straightened symbols') !== true) {
-          throw new Error('Could not save the straightened note symbols');
-        }
-        revision = await native.noteRevision(path);
-        await updateCheckpointRevision();
+        geometryChanged = true;
       }
       if (onTaskSquares && symbols.squares.length) {
         await checkCurrent();
@@ -458,6 +602,16 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
       }
     }, onWarning, {
       checkpoint: savedCheckpoint,
+      onPageComplete: async () => {
+        if (!geometryChanged) return;
+        await checkCurrent();
+        if (result(await noteApi.saveCurrentNote(), 'Save page geometry') !== true) {
+          throw new Error('Could not save the straightened page geometry');
+        }
+        revision = await native.noteRevision(path);
+        await updateCheckpointRevision();
+        geometryChanged = false;
+      },
       onCheckpoint: async snapshot => {
         await checkCurrent();
         savedCheckpoint = {...snapshot, revision};

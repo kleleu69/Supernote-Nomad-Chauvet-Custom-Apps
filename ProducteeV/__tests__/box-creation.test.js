@@ -32,7 +32,7 @@ jest.mock('react-native', () => ({
   },
   Image: {resolveAssetSource: () => ({uri: 'icon'})},
   NativeModules: {BoxTodoNative: mockNative, FloatingLauncher: mockFloating,
-    SavedOcr: {readPages: jest.fn(async () => [{page: 0, text: 'Saved OCR summary'}])}},
+    SavedOcr: {readPages: jest.fn(async () => [{page: 0, text: 'Saved OCR summary explains this note.'}])}},
   ToastAndroid: {LONG: 1, show: jest.fn()},
   TurboModuleRegistry: {get: () => ({recycleElement: jest.fn()})},
 }));
@@ -54,14 +54,24 @@ jest.mock('../src/digests', () => ({
     return schedule;
   },
   scanCurrentNote: mockScanDigest,
+  summaryExclusions: jest.requireActual('../src/digests').summaryExclusions,
   refreshSavedSummary: jest.requireActual('../src/digests').refreshSavedSummary,
 }));
 jest.mock('../src/digestStore', () => ({
   saveDigest: mockSaveDigest, loadDigests: async () => ({}),
   loadScanCheckpoint: async () => null, saveScanCheckpoint: jest.fn(),
   saveNoteSummary: jest.fn(async () => {}),
+  loadNoteData: jest.fn(async () => ({digest: null, checkpoint: null, savedSummary: null})),
 }));
 jest.mock('../src/nativeDigests', () => ({syncNativeDigest: mockSyncNativeDigest}));
+jest.mock('../src/preferences', () => ({loadSummaryIntoDigest: jest.fn(async () => true)}));
+
+beforeEach(() => {
+  require('../src/preferences').loadSummaryIntoDigest.mockResolvedValue(true);
+  if (mockEvents.producteev_digest_option_changed) {
+    mockEvents.producteev_digest_option_changed({path: '/Note/test.note', enabled: false});
+  }
+});
 jest.mock('sn-plugin-lib', () => ({
   ElementDataAccessor: class {
     async size() { return 5; }
@@ -244,7 +254,7 @@ test('a native Digest failure is explicit without losing the successfully saved 
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   expect(mockSaveDigest.mock.calls.length).toBe(savedBefore + 1);
-  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', ['Saved OCR summary']);
+  expect(mockSyncNativeDigest).toHaveBeenCalledWith('/Note/test.note', 'Saved OCR summary explains this note.');
   expect(ToastAndroid.show).toHaveBeenCalledWith(
     'Summary update failed: Digest permission denied', ToastAndroid.LONG,
   );
@@ -425,6 +435,7 @@ test('Summary refreshes after the first durable dates/references checkpoint with
     await args[12].onCheckpoint({pages: [{page: 0, text: ''}]});
     return new Promise(resolve => { finish = resolve; });
   });
+
   mockEvents.producteev_refresh_digest('/Note/test.note');
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
@@ -433,4 +444,16 @@ test('Summary refreshes after the first durable dates/references checkpoint with
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(mockSaveDigest).toHaveBeenCalledTimes(saved + 1);
   expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
+});
+
+test('automatic Digest OFF still generates local Summary without writing to the native provider', async () => {
+  require('../src/preferences').loadSummaryIntoDigest.mockResolvedValue(false);
+  const saved = require('../src/digestStore').saveNoteSummary.mock.calls.length;
+  const exported = mockSyncNativeDigest.mock.calls.length;
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 40));
+  expect(require('../src/digestStore').saveNoteSummary.mock.calls.length).toBeGreaterThan(saved);
+  expect(require('../src/digestStore').saveNoteSummary).toHaveBeenLastCalledWith(
+    '/Note/test.note', expect.objectContaining({lines: expect.any(Array)}), expect.any(String));
+  expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported);
 });

@@ -60,6 +60,15 @@ export async function loadNoteSummary(path) {
   return summaries((await loadDigestSnapshot()).data)[path] ?? null;
 }
 
+export async function loadNoteData(path) {
+  const {data} = await loadDigestSnapshot();
+  return {
+    digest: data[path] ?? null,
+    checkpoint: checkpoints(data)[path] ?? null,
+    savedSummary: summaries(data)[path] ?? null,
+  };
+}
+
 export function saveNoteSummary(path, summary, revision) {
   const run = chain.then(async () => {
     const {text, data} = await loadDigestSnapshot();

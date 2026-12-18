@@ -22,8 +22,9 @@ import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
-import {createIdleScheduler, refreshSavedSummary, scanCurrentNote} from './src/digests';
-import {loadDigests, loadScanCheckpoint, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
+import {createIdleScheduler, refreshSavedSummary, scanCurrentNote, summaryExclusions} from './src/digests';
+import {loadNoteData, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
+import {loadSummaryIntoDigest} from './src/preferences';
 import {syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
@@ -189,6 +190,7 @@ let digestBusy = false;
 let digestRescanPending = false;
 const digestUpdatedAt = new Map();
 const digestFailures = new Map();
+const exportedSummaries = new Map();
 let noteActivityVersion = 0;
 let noteContentVersion = 0;
 const scheduleNoteDigest = createIdleScheduler(() => {
@@ -216,21 +218,40 @@ async function updateNoteDigests(path, force = false) {
   digestBusy = true;
   const version = noteActivityVersion;
   let summaryAttempted = false;
-  const refreshSummary = async () => {
-    if (summaryAttempted || version !== noteActivityVersion) return;
+  let previousIndex;
+  let cachedSummary;
+  let nativeDigestFailed = false;
+  const refreshSummary = async (index, final = false) => {
+    if ((summaryAttempted && !final) || version !== noteActivityVersion) return;
     summaryAttempted = true;
     try {
       blog('[refresh] Summary');
       if (!NativeModules.SavedOcr) throw new Error('Saved Supernote OCR reader is unavailable in this build');
+      const state = await loadState();
+      const exclusions = summaryExclusions(final ? [index] : [previousIndex, index],
+        state.tasks.filter(task => task.path === path));
+      const started = Date.now();
       await refreshSavedSummary(path, NativeModules.SavedOcr, BoxTodoNative, () => assertActiveNote(note),
-        saveNoteSummary, async summary => {
+        async (summaryPath, summary, revision) => {
+          await saveNoteSummary(summaryPath, summary, revision);
+          cachedSummary = {summary, revision};
+        }, async summary => {
           DeviceEventEmitter.emit('boxtodo_changed');
-          blog(`[summary] ${summary.lines.length} lines from saved Supernote OCR`);
-          if (summary.lines.length) {
-            const exported = await syncNativeDigest(path, summary.lines.map(line => line.text));
+          blog(`[summary] ${summary.lines.length} lines from saved Supernote OCR in ${Date.now() - started} ms`);
+          const text = summary.lines.map(line => line.text).join('\n');
+          if (text && !nativeDigestFailed && await loadSummaryIntoDigest() && exportedSummaries.get(path) !== text) {
+            await assertActiveNote(note);
+            let exported;
+            try {
+              exported = await syncNativeDigest(path, text);
+            } catch (error) {
+              nativeDigestFailed = true;
+              throw error;
+            }
+            exportedSummaries.set(path, text);
             blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
           }
-        });
+        }, {cached: cachedSummary, exclusions});
     } catch (error) {
       if (!(error instanceof NoteContextChangedError)) {
         blog(`[summary] ${error && error.message}`);
@@ -244,8 +265,10 @@ async function updateNoteDigests(path, force = false) {
     await syncWithTodoApp();
     await assertActiveNote(note);
     DeviceEventEmitter.emit('boxtodo_changed');
-    const previous = (await loadDigests())[path];
-    const checkpoint = force ? null : await loadScanCheckpoint(path);
+    const data = await loadNoteData(path);
+    previousIndex = data.digest;
+    cachedSummary = data.savedSummary;
+    const checkpoint = force ? null : data.checkpoint;
     blog('[refresh] Recent dates, then References on each page');
     let progressStarted = false;
     const digest = await scanCurrentNote(
@@ -255,18 +278,19 @@ async function updateNoteDigests(path, force = false) {
         progressStarted = true;
         DeviceEventEmitter.emit('producteev_index_progress', {path, page, total});
       },
-      previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
+      previousIndex, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
       {checkpoint, onCheckpoint: async snapshot => {
         await saveScanCheckpoint(path, snapshot);
         DeviceEventEmitter.emit('boxtodo_changed');
-        if (snapshot.pages.length) await refreshSummary();
+        if (snapshot.pages.length) await refreshSummary(snapshot);
       },
         contentVersion: () => noteContentVersion},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);
+    await refreshSummary(digest, true);
     digestFailures.delete(path);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
@@ -629,6 +653,14 @@ DeviceEventEmitter.addListener('boxtodo_tasks_changed', () => {
 
 DeviceEventEmitter.addListener('producteev_refresh_digest', path => {
   updateNoteDigests(path, true).catch(reportFloatingError);
+});
+
+DeviceEventEmitter.addListener('producteev_digest_option_changed', ({path, enabled}) => {
+  exportedSummaries.delete(path);
+  if (enabled) {
+    digestUpdatedAt.delete(path);
+    updateNoteDigests(path).catch(reportFloatingError);
+  }
 });
 
 DeviceEventEmitter.addListener('producteev_note_scope', event => {

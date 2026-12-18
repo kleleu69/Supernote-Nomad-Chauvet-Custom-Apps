@@ -4,10 +4,11 @@ import {PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from './src/store';
 import {counts, noteName, openTasks} from './src/geometry';
 import {completeTrackedTask, formatTasksForShare} from './src/tasks';
-import {loadDigests, loadScanCheckpoint, loadNoteSummary} from './src/digestStore';
-import {deriveDigest} from './src/digests';
+import {loadNoteData, saveNoteSummary} from './src/digestStore';
+import {deriveDigest, refreshSavedSummary, summaryExclusions, SUMMARY_MAX_LINES} from './src/digests';
 import {openNotePage} from './src/navigation';
-import {PanelView, saveLastFeature} from './src/preferences';
+import {PanelView, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest} from './src/preferences';
+import {openNativeDigestApp, syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, getActiveNote, NoteContextChangedError} from './src/noteContext';
 
 const {BoxTodoNative} = NativeModules;
@@ -43,7 +44,7 @@ const features: {key: Feature; title: string; description: string}[] = [
   },
   {
     key: 'summary', title: 'Summary',
-    description: 'An offline extractive summarizer selects up to 30 lines from OCR already saved by Supernote, in English or French. It does not run handwriting recognition. Recognize pages in Notes first. The summary also updates your native Digest.',
+    description: 'Understand the whole note in about 10–15 lines of English or French prose, using only saved Supernote OCR. Headlines, tasks and references are excluded. Create a native Digest manually, or enable automatic Summary into digest in this menu.',
   },
 ];
 
@@ -72,9 +73,10 @@ function fmt(ms: number): string {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 }
 
-function Btn({label, onPress}: {label: string; onPress: () => void}) {
+function Btn({label, onPress, disabled = false}: {label: string; onPress: () => void; disabled?: boolean}) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={styles.btn}>
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button"
+      accessibilityState={{disabled}} style={styles.btn}>
       <Text style={styles.btnText}>{label}</Text>
     </Pressable>
   );
@@ -108,10 +110,10 @@ function SummaryRows({lines, onOpen}: {lines: SummaryLine[]; onOpen: (page: numb
   const [width, setWidth] = useState(0);
   const [measured, setMeasured] = useState<Record<string, string[]>>({});
   const textWidth = Math.max(0, width - summaryLinkWidth);
-  const candidates = lines.slice(0, 30);
+  const candidates = lines.slice(0, SUMMARY_MAX_LINES);
   const keys = candidates.map((line, i) => JSON.stringify([textWidth, i, line.page, line.text]));
   const physicalLines = candidates.flatMap((line, i) =>
-    (measured[keys[i]] || []).map(text => ({page: line.page, text}))).slice(0, 30);
+    (measured[keys[i]] || []).map(text => ({page: line.page, text}))).slice(0, SUMMARY_MAX_LINES);
 
   return (
     <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
@@ -184,6 +186,10 @@ export default function App(): React.JSX.Element {
   const [floatingBusy, setFloatingBusy] = useState(false);
   const [floatingStateLoading, setFloatingStateLoading] = useState(!!floatingLauncher?.isEnabled);
   const [actionIcons, setActionIcons] = useState<ActionIcons | null>(null);
+  const [summaryIntoDigest, setSummaryIntoDigest] = useState<boolean | null>(null);
+  const [digestOptionBusy, setDigestOptionBusy] = useState(false);
+  const creatingDigest = useRef(false);
+  const [digestBusy, setDigestBusy] = useState(false);
   const close = useCallback(async () => {
     if (await PluginManager.closePluginView() !== true) {
       throw new Error('Could not fold the ProducteeV panel');
@@ -229,15 +235,12 @@ export default function App(): React.JSX.Element {
       const s = await loadState();
       const now = Date.now();
       const scoped = {...s, tasks: s.tasks.filter((task: Task) => task.path === note.path)};
-      const digests = await loadDigests();
-      const checkpoint = await loadScanCheckpoint(note.path);
-      const savedSummary = await loadNoteSummary(note.path);
+      const {digest: indexed, checkpoint, savedSummary} = await loadNoteData(note.path);
       await assertActiveNote(note);
       if (version !== refreshVersion.current) return;
       setTasks((openTasks(scoped) as Task[]).slice().sort((a, b) => a.due - b.due));
       const c = counts(scoped, now);
       setSummary({open: c.open, overdue: c.overdue});
-      const indexed = digests[note.path];
       setDigest(indexed || checkpoint || savedSummary ? {
         ...(checkpoint ? deriveDigest({...checkpoint, updated: 0, summaryPages: []}) : indexed || {updated: 0, references: []}),
         partial: !!checkpoint,
@@ -253,6 +256,14 @@ export default function App(): React.JSX.Element {
         Alert.alert('ProducteeV', `Could not load tasks: ${String(error)}`);
       }
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadSummaryIntoDigest()
+      .then(enabled => { if (active) setSummaryIntoDigest(enabled); })
+      .catch(error => { if (active) Alert.alert('ProducteeV', `Could not read Summary into digest: ${String(error)}`); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -392,6 +403,48 @@ export default function App(): React.JSX.Element {
     }
   };
 
+  const toggleSummaryIntoDigest = async () => {
+    if (summaryIntoDigest === null || digestOptionBusy) return;
+    setDigestOptionBusy(true);
+    const enabled = !summaryIntoDigest;
+    try {
+      await saveSummaryIntoDigest(enabled);
+      setSummaryIntoDigest(enabled);
+      DeviceEventEmitter.emit('producteev_digest_option_changed', {path: currentPath, enabled});
+    } catch (error) {
+      Alert.alert('ProducteeV', `Could not save Summary into digest: ${String(error)}`);
+    } finally {
+      setDigestOptionBusy(false);
+    }
+  };
+  const createDigest = async () => {
+    if (creatingDigest.current) return;
+    creatingDigest.current = true;
+    setDigestBusy(true);
+    let written = false;
+    try {
+      const note = await getActiveNote();
+      if (!note || note.path !== currentPath) throw new NoteContextChangedError();
+      const data = await loadNoteData(note.path);
+      const state = await loadState();
+      if (!NativeModules.SavedOcr) throw new Error('Saved Supernote OCR reader is unavailable in this build.');
+      const generated = await refreshSavedSummary(note.path, NativeModules.SavedOcr, BoxTodoNative,
+        () => assertActiveNote(note), saveNoteSummary, () => DeviceEventEmitter.emit('boxtodo_changed'), {
+          cached: data.savedSummary,
+          exclusions: summaryExclusions([data.digest, data.checkpoint], state.tasks.filter((task: Task) => task.path === note.path)),
+        });
+      await syncNativeDigest(note.path, generated.lines.map((line: SummaryLine) => line.text));
+      written = true;
+      await close();
+      await openNativeDigestApp();
+    } catch (error) {
+      Alert.alert('ProducteeV', `${written ? 'Digest saved, but could not open the native Digest app' : 'Could not create digest'}: ${String(error)}`);
+    } finally {
+      creatingDigest.current = false;
+      setDigestBusy(false);
+    }
+  };
+
   const now = Date.now();
   return (
     <ActionIconsContext.Provider value={actionIcons}>
@@ -418,6 +471,9 @@ export default function App(): React.JSX.Element {
               <Text style={styles.hint}>Features refresh in order: Tasks, Recent dates, References, Summary. ProducteeV opens on Tasks.</Text>
               <Btn label={`Floating icon${floatingEnabled === null ? '' : floatingEnabled ? ': On' : ': Off'}`}
                 onPress={toggleFloating} />
+              <Btn label={`Summary into digest: ${summaryIntoDigest === null ? 'Loading' : summaryIntoDigest ? 'ON' : 'OFF'}`}
+                disabled={summaryIntoDigest === null || digestOptionBusy} onPress={toggleSummaryIntoDigest} />
+              <Text style={styles.hint}>ON updates the native Digest automatically. OFF keeps Summary only here; Create digest still lets you export it manually. Existing Digests are never deleted.</Text>
               {features.map(feature => (
                 <Pressable key={feature.key} accessibilityRole="button" accessibilityLabel={`Open ${feature.title}`}
                   style={styles.featureCard} onPress={() => selectView(feature.key)}>
@@ -466,7 +522,8 @@ export default function App(): React.JSX.Element {
                 {currentPath ? noteName(currentPath) : 'No current note'}
               </Text>
               <Text style={styles.hint} numberOfLines={view === 'dates' ? 2 : undefined}>
-                {digest?.partial ? 'Indexing in progress; showing completed pages.' : digest?.updated ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
+                {view === 'summary' ? 'Summary uses saved OCR across the whole note.' :
+                  digest?.partial ? 'Indexing in progress; showing completed pages.' : digest?.updated ? `Indexed ${new Date(digest.updated).toLocaleString()}` : 'Indexing has not completed.'}
                 {view === 'dates' ? ' OCR may miss dates.' : ' OCR may miss text. Open ProducteeV from the note to return here.'}
               </Text>
               {indexProgress?.path === currentPath ? (
@@ -507,16 +564,19 @@ export default function App(): React.JSX.Element {
                       <PageLink page={item.page} onPress={() => navigateToNotePage(currentPath, item.page)} />
                     </View>
                   ))) : null}
-              {view === 'summary' && digest ? (
+              {view === 'summary' ? (
                 <View>
+                  <Btn label={digestBusy ? 'Creating digest…' : 'Create digest'}
+                    disabled={digestBusy || !digest?.summary?.lines?.length || !currentPath}
+                    onPress={createDigest} />
                   <Text style={styles.hint}>
-                    Summary uses only OCR already saved by Supernote, in English or French.
-                    Recognize your pages in Notes first; ProducteeV does not run OCR for Summary.
+                    About 10–15 lines to understand the whole note, using saved English/French OCR.
+                    Headlines, tasks and references are excluded. Short notes may need fewer lines.
                   </Text>
-                  {!digest.summary?.lines ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
-                  {digest.summary?.lines?.length === 0 ? <Text style={styles.hint}>No saved OCR text. Run Supernote recognition in Notes, then reopen ProducteeV.</Text> : null}
-                  {digest.summary?.limited ? <Text style={styles.hint}>Summary limited to the first 2,000 passages.</Text> : null}
-                  {digest.summary?.lines ? (
+                  {!digest?.summary?.lines ? <Text style={styles.hint}>Refresh the index to create a summary.</Text> : null}
+                  {digest?.summary?.lines?.length === 0 ? <Text style={styles.hint}>No eligible saved OCR body text. Run Supernote recognition in Notes, then reopen ProducteeV.</Text> : null}
+                  {digest?.summary?.limited ? <Text style={styles.hint}>Representative passages were selected from across the whole note.</Text> : null}
+                  {digest?.summary?.lines ? (
                     <SummaryRows lines={digest.summary.lines} onOpen={page => navigateToNotePage(currentPath, page)} />
                   ) : null}
                 </View>

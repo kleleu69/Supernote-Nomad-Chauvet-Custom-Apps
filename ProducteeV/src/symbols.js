@@ -82,7 +82,7 @@ function tickPoints(element, points) {
   return [];
 }
 
-export async function pageSymbols(elements, size, protectedNums = new Set(), onUnavailable) {
+export async function pageSymbols(elements, size, protectedNums = new Set(), onUnavailable, pointsCache) {
   const writing = elements.filter(element => element && [0, 500].includes(element.type))
     .map(element => ({element, box: symbolBounds(element)})).filter(entry => entry.box);
   const entries = elements.filter(element => element && !element.title && !element.link &&
@@ -95,7 +95,7 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
       const element = entry.element;
       if (element.type === 700) cache.set(element, element.geometry.points);
       else {
-        cache.set(element, await readStrokePoints(element, size, onUnavailable));
+        cache.set(element, await readStrokePoints(element, size, onUnavailable, pointsCache));
       }
     }
     return cache.get(entry.element);

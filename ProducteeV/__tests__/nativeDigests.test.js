@@ -1,11 +1,13 @@
 const mockCapabilities = jest.fn();
 const mockInspect = jest.fn();
 const mockSync = jest.fn();
+const mockOpen = jest.fn();
 const mockNativeModules = {
   NativeDigests: {
     getNativeDigestCapabilities: mockCapabilities,
     inspectNativeDigest: mockInspect,
     syncNativeDigest: mockSync,
+    openDigestApp: mockOpen,
   },
 };
 
@@ -62,6 +64,15 @@ test.each(['created', 'updated', 'unchanged'])('passes through verified native %
   expect(nativeResult.nativeSourceClickable).toBe(false);
   expect(nativeResult.row.pageId).toBeNull();
   expect(nativeResult.pageId).toBe('synthetic-page'); // Still valid note evidence.
+});
+
+test('opens the installed native Digest app and surfaces failed launches', async () => {
+  mockOpen.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  await expect(api().openNativeDigestApp()).resolves.toBeUndefined();
+  await expect(api().openNativeDigestApp()).rejects.toThrow('did not open');
+  const error = new Error('activity unavailable');
+  mockOpen.mockRejectedValueOnce(error);
+  await expect(api().openNativeDigestApp()).rejects.toBe(error);
 });
 
 test('joins lines while preserving whitespace and literal markup', async () => {

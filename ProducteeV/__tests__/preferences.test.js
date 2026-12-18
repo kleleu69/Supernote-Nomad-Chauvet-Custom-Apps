@@ -41,7 +41,7 @@ test('rapid feature selections are saved in order', async () => {
   const {loadLastFeature, saveLastFeature} = require('../src/preferences');
   const first = saveLastFeature('tasks');
   const last = saveLastFeature('dates');
-  await Promise.resolve();
+  for (let i = 0; i < 10 && !finish; i++) await Promise.resolve();
   expect(mockWriteText).toHaveBeenCalledTimes(1);
   finish();
   await Promise.all([first, last]);
@@ -59,5 +59,32 @@ test('failed preference writes are reported and do not prevent later selections 
 test.each(['{broken', '[]', '{"lastFeature":"unknown"}'])('invalid saved preference is reported, not overwritten: %s', async text => {
   mockText = text;
   await expect(require('../src/preferences').loadLastFeature()).rejects.toThrow();
+  expect(mockWriteText).not.toHaveBeenCalled();
+});
+
+test('Summary into digest defaults to ON for upgrades and OFF survives restart and feature changes', async () => {
+  const preferences = require('../src/preferences');
+  expect(await preferences.loadSummaryIntoDigest()).toBe(true);
+  await preferences.saveSummaryIntoDigest(false);
+  await preferences.saveLastFeature('summary');
+  jest.resetModules();
+  const restarted = require('../src/preferences');
+  expect(await restarted.loadSummaryIntoDigest()).toBe(false);
+  expect(await restarted.loadLastFeature()).toBe('summary');
+  expect(JSON.parse(mockText)).toEqual({summaryIntoDigest: false, lastFeature: 'summary'});
+});
+
+test('concurrent preference changes preserve each other and unknown settings', async () => {
+  mockText = JSON.stringify({lastFeature: 'tasks', futureOption: 7});
+  const {saveSummaryIntoDigest, saveLastFeature} = require('../src/preferences');
+  await Promise.all([saveSummaryIntoDigest(false), saveLastFeature('dates')]);
+  expect(JSON.parse(mockText)).toEqual({lastFeature: 'dates', futureOption: 7, summaryIntoDigest: false});
+});
+
+test('invalid digest preferences cannot be overwritten as a successful toggle', async () => {
+  mockText = '{"summaryIntoDigest":"off"}';
+  const {loadSummaryIntoDigest, saveSummaryIntoDigest} = require('../src/preferences');
+  await expect(loadSummaryIntoDigest()).rejects.toThrow('Invalid saved Summary');
+  await expect(saveSummaryIntoDigest(false)).rejects.toThrow('Invalid saved Summary');
   expect(mockWriteText).not.toHaveBeenCalled();
 });

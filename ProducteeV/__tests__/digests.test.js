@@ -1,4 +1,4 @@
-import {createIdleScheduler, referenceIndex, refreshSavedSummary, scanCurrentNote, scanNote, summarizePages, summaryLines} from '../src/digests';
+import {createIdleScheduler, referenceIndex, refreshSavedSummary, scanCurrentNote, scanNote, summarizePages, summaryExclusions, summaryLines} from '../src/digests';
 import {hashGeometry, taskSquareGeometry} from '../src/symbols';
 
 const ok = result => ({success: true, result});
@@ -54,7 +54,7 @@ test('offline summary selects relevant passages without inventing text and keeps
     {page: 0, text: 'Opening remark. Battery power saves energy. Battery power lasts longer.'},
     {page: 2, text: 'Battery power reduces charging. An unrelated detail. Another detail. Final note.'},
   ]);
-  expect(summary.sentences.length).toBe(7);
+  expect(summary.sentences.length).toBe(3);
   expect(summary.sentences).toContainEqual({page: 0, text: 'Battery power saves energy.'});
   expect(summary.sentences).toContainEqual({page: 2, text: 'Battery power reduces charging.'});
   expect(summary.sentences.map(item => item.page)).toEqual([...summary.sentences.map(item => item.page)].sort());
@@ -63,25 +63,25 @@ test('offline summary selects relevant passages without inventing text and keeps
 test('offline summary deduplicates passages and preserves numeric punctuation', () => {
   const summary = summarizePages([
     {page: 0, text: 'Reference 12.5 is important.\nReference 12.5 is important.'},
-    {page: 1, text: 'Autre référence 002.'},
+    {page: 1, text: 'Cette référence 002 est importante.'},
   ]);
   expect(summary.sentences).toEqual([
     {page: 0, text: 'Reference 12.5 is important.'},
-    {page: 1, text: 'Autre référence 002.'},
+    {page: 1, text: 'Cette référence 002 est importante.'},
   ]);
 });
 
-test('offline summary does not choose standalone numeric references as passages', () => {
+test('offline summary excludes standalone numeric references as well as bare numbers', () => {
   const summary = summarizePages([{page: 0, text: '24680\nReference 24680\n123'}]);
-  expect(summary.sentences).toEqual([{page: 0, text: 'Reference 24680'}]);
+  expect(summary.sentences).toEqual([]);
 });
 
-test('English and French summaries fit thirty real lines and preserve page links when wrapped', () => {
+test('English and French summaries fit fifteen real lines and preserve page links when wrapped', () => {
   const pages = Array.from({length: 40}, (_, page) => ({
     page, text: `Projet batterie ${page}: énergie durable et suivi des décisions. Battery planning improves delivery ${page}.`,
   }));
   const summary = summarizePages(pages);
-  expect(summary.lines.length).toBeLessThanOrEqual(30);
+  expect(summary.lines.length).toBeLessThanOrEqual(15);
   expect(summary.lines.length).toBeGreaterThan(0);
   for (const line of summary.lines) {
     expect(line.text.length).toBeLessThanOrEqual(64);
@@ -92,6 +92,146 @@ test('English and French summaries fit thirty real lines and preserve page links
     {page: 3, text: 'abcde'}, {page: 3, text: 'fghij'}, {page: 3, text: 'klmno'},
     {page: 3, text: 'un'}, {page: 3, text: 'proje'}, {page: 3, text: 't'},
   ]);
+});
+
+test('Summary excludes headlines, completed/open tasks and references without removing body discussion', () => {
+  const text = 'Energy planning\nBuy insulation.\nSpecification #007\n[ ] Call supplier\n' +
+    'Energy planning reduces costs because insulation lowers heat loss.\n' +
+    'La rénovation améliore le confort et réduit la consommation.';
+  const summary = summarizePages([{page: 0, text}], [
+    {page: 0, text: 'Energy planning'}, {page: 0, text: 'Buy insulation'},
+    {page: 0, text: 'Specification'},
+  ]);
+  expect(summary.sentences).toEqual([
+    {page: 0, text: 'Energy planning reduces costs because insulation lowers heat loss.'},
+    {page: 0, text: 'La rénovation améliore le confort et réduit la consommation.'},
+  ]);
+});
+
+test('a substantial note produces 10–15 prose lines with early, middle and late page coverage', () => {
+  const subjects = ['insulation', 'ventilation', 'financing', 'construction', 'delivery',
+    'durability', 'training', 'manufacturing', 'maintenance', 'monitoring'];
+  const pages = Array.from({length: 30}, (_, page) => ({
+    page, text: `The ${subjects[page % subjects.length]} programme improves project performance at site${page}. ` +
+      `Les équipes évaluent les résultats ${subjects[page % subjects.length]} pour réduire les coûts du site${page}.`,
+  }));
+  const summary = summarizePages(pages);
+  expect(summary.lines.length).toBeGreaterThanOrEqual(10);
+  expect(summary.lines.length).toBeLessThanOrEqual(15);
+  expect(summary.sentences.some(item => item.page < 6)).toBe(true);
+  expect(summary.sentences.some(item => item.page >= 12 && item.page < 18)).toBe(true);
+  expect(summary.sentences.some(item => item.page >= 24)).toBe(true);
+  expect(summary.sentences.every(item => /[.!?]$/.test(item.text))).toBe(true);
+});
+
+test('Summary turns substantive English/French fragments into prose and excludes whole multi-sentence features', () => {
+  const task = 'Buy insulation. The supplier must deliver tomorrow.';
+  const reference = 'The supplier specification remains confidential. Materials specification';
+  const headline = 'Planning for the coming construction season';
+  const summary = summarizePages([{page: 0, text: `${headline}\n${task}\n${reference} #007\n` +
+    'Battery insulation delivery planning\nIsolation durable des bâtiments anciens\nEnergy planning reduces costs'}],
+  summaryExclusions([{headings: [{page: 0, text: headline}],
+    referenceLines: [{page: 0, text: `${reference} #007`}]}],
+  [{page0: 0, title: task, status: 'completed'}]));
+  expect(summary.sentences).toEqual([
+    {page: 0, text: 'The note discusses battery insulation delivery planning.'},
+    {page: 0, text: 'La note aborde le thème « isolation durable des bâtiments anciens ».'},
+    {page: 0, text: 'Energy planning reduces costs.'},
+  ]);
+});
+
+test('representative sampling includes the ending instead of truncating a large note at passage 2000', () => {
+  const first = Array.from({length: 2200}, (_, i) => `Battery planning technical detail ${i}.`).join('\n');
+  const summary = summarizePages([
+    {page: 0, text: first},
+    {page: 1, text: 'The final decision cancels procurement because financing is unavailable.'},
+  ]);
+  expect(summary.sentences).toContainEqual({
+    page: 1, text: 'The final decision cancels procurement because financing is unavailable.',
+  });
+});
+
+test('unchanged saved OCR and exclusions reuse Summary without rereading OCR or rewriting the index', async () => {
+  const savedOcr = {readPages: jest.fn(async () => [{page: 0, text: 'Battery planning improves delivery.'}])};
+  const native = {noteRevision: jest.fn(async () => 'revision')};
+  const save = jest.fn();
+  const summary = await refreshSavedSummary('/note.note', savedOcr, native, jest.fn(), save, jest.fn());
+  savedOcr.readPages.mockClear();
+  save.mockClear();
+  const publish = jest.fn();
+  expect(await refreshSavedSummary('/note.note', savedOcr, native, jest.fn(), save, publish,
+    {cached: {revision: 'revision', summary}})).toBe(summary);
+  expect(savedOcr.readPages).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  await refreshSavedSummary('/note.note', savedOcr, native, jest.fn(), save, publish,
+    {cached: {revision: 'revision', summary}, exclusions: [{page: 0, text: 'Battery planning improves delivery.'}]});
+  expect(savedOcr.readPages).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({lines: []}));
+});
+
+test('Summary reconstructs wrapped English/French clauses without joining across excluded headlines', () => {
+  const summary = summarizePages([{page: 0, text:
+    'A new NCR workflow has been created to\ntrack disagreement between entities on\na ticket.\n' +
+    'La rénovation améliore le confort et\nréduit la consommation.\n' +
+    'The team will rely on the\nProcurement decisions\nThe final decision cancels obsolete procurement.'}],
+  [{page: 0, text: 'Procurement decisions'}]);
+  expect(summary.sentences).toEqual([
+    {page: 0, text: 'A new NCR workflow has been created to track disagreement between entities on a ticket.'},
+    {page: 0, text: 'La rénovation améliore le confort et réduit la consommation.'},
+    {page: 0, text: 'The final decision cancels obsolete procurement.'},
+  ]);
+});
+
+test('Summary does not disguise an over-budget sentence as a complete fifteen-line summary', () => {
+  const summary = summarizePages([
+    {page: 0, text: 'The planning committee discusses ' + 'extensive technical details '.repeat(80) + 'and remains undecided.'},
+    {page: 1, text: 'The final committee approved independent technical review.'},
+  ]);
+  expect(summary.sentences).toEqual([
+    {page: 1, text: 'The final committee approved independent technical review.'},
+  ]);
+});
+
+test('parallel page metadata failures recycle every successfully read SDK element', async () => {
+  const recycleElement = jest.fn();
+  const fileApi = {getNoteTotalPageNum: async () => ok(1),
+    getElements: async () => ok([{type: 500, uuid: 'body'}]),
+    getTitles: async () => { throw new Error('title API unavailable'); }};
+  await expect(scanNote('/note.note', fileApi, {recycleElement})).rejects.toThrow('title API unavailable');
+  expect(recycleElement).toHaveBeenCalledWith('body');
+});
+
+test('date and symbol detection share each successful stroke sample read', async () => {
+  const points = [{x: 400, y: 500}, {x: 448, y: 500}, {x: 448, y: 532}, {x: 400, y: 532}, {x: 400, y: 500}];
+  const getRange = jest.fn(async () => points.map(p => ({x: p.y, y: 1000 - p.x})));
+  const stroke = {type: 0, uuid: 'border', numInPage: 1, layerNum: 0, maxX: 1000, maxY: 1000,
+    recognizeResult: {up_left_point_x: 400, up_left_point_y: 500, down_right_point_x: 448, down_right_point_y: 532},
+    stroke: {points: {size: async () => points.length, getRange}}};
+  const fileApi = {getNoteTotalPageNum: async () => ok(1), getElements: async () => ok([stroke]),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1000, height: 1000})};
+  await scanNote('/note.note', fileApi, {recycleElement: jest.fn()});
+  expect(getRange).toHaveBeenCalledTimes(1);
+});
+
+test('multiple date rectangles on one page require only one geometry save', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  commApi.recycleElement = jest.fn();
+  const elements = Array.from({length: 3}, (_, i) => {
+    const y = 200 + i * 200;
+    const points = [{x: 400, y}, {x: 600, y}, {x: 600, y: y + 40}, {x: 400, y: y + 40}, {x: 400, y}];
+    return [{type: 0, uuid: `border-${i}`, numInPage: i + 1, layerNum: 0, maxX: 1000, maxY: 1000,
+      recognizeResult: {up_left_point_x: 400, up_left_point_y: y, down_right_point_x: 600, down_right_point_y: y + 40},
+      stroke: {points: {size: async () => points.length, getRange: async () => points.map(p => ({x: p.y, y: 1000 - p.x}))}}},
+      {type: 500, textBox: {textContentFull: `0${i + 7}/12/2026`,
+        textRect: {left: 410, top: y + 10, right: 590, bottom: y + 30}}}];
+  }).flat();
+  fileApi.getElements.mockResolvedValue(ok(elements));
+  fileApi.getPageSize.mockResolvedValue(ok({width: 1000, height: 1000}));
+  commApi.createElement = jest.fn(async () => ok({type: 700, uuid: 'rectangle'}));
+  commApi.modifyPageElements = jest.fn(async () => ok(true));
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);
+  expect(digest.recentDates).toHaveLength(3);
+  expect(noteApi.saveCurrentNote).toHaveBeenCalledTimes(2);
 });
 
 test('pen activity postpones indexing until the entire idle period has passed', () => {
@@ -239,6 +379,7 @@ test('a failed page read aborts rather than returning an incomplete digest', asy
   const fileApi = {
     getNoteTotalPageNum: async () => ok(1),
     getElements: async () => ({success: false, error: {message: 'locked'}}),
+    getTitles: async () => ok([]),
   };
   await expect(scanNote('/test.note', fileApi, {})).rejects.toThrow('locked');
 });

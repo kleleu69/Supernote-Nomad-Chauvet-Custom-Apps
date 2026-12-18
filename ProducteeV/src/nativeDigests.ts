@@ -32,7 +32,7 @@ import {NativeModules} from 'react-native';
  * Inspection reports the ACTUAL existing state, including legacy clickable rows;
  * capabilities.sourceLinkPolicy describes the desired policy, not current rows.
  *
- * Parent device checks (this implementation does not launch UI):
+ * Device checks (CRUD does not launch UI; openNativeDigestApp does):
  * 1. getNativeDigestCapabilities(), inspectNativeDigest(syntheticNotePath).
  * 2. sync twice => created, unchanged; change text => updated, same row.id.
  * 3. Reload plugin/reset only JS index; inspect/sync => same owned row.
@@ -129,6 +129,7 @@ type Bridge = {
   getNativeDigestCapabilities(): Promise<NativeDigestCapabilities>;
   inspectNativeDigest(path: string): Promise<NativeDigestInspection>;
   syncNativeDigest(path: string, text: string): Promise<NativeDigestSyncResult>;
+  openDigestApp(): Promise<boolean>;
 };
 
 function bridge(): Bridge {
@@ -152,6 +153,12 @@ export async function getNativeDigestCapabilities(): Promise<NativeDigestCapabil
 export async function inspectNativeDigest(path: string): Promise<NativeDigestInspection> {
   validatePath(path);
   return bridge().inspectNativeDigest(path);
+}
+
+export async function openNativeDigestApp(): Promise<void> {
+  if (await bridge().openDigestApp() !== true) {
+    throw new Error('The native Digest app did not open.');
+  }
 }
 
 export async function syncNativeDigest(path: string, summary: string | readonly string[]): Promise<NativeDigestSyncResult> {

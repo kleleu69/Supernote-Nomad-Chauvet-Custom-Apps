@@ -6,13 +6,16 @@ import {loadDigests, loadScanCheckpoint} from '../src/digestStore';
 import {Alert, DeviceEventEmitter, NativeModules} from 'react-native';
 import {PluginCommAPI, PluginManager} from 'sn-plugin-lib';
 import {loadState, updateState} from '../src/store';
-import {loadLastFeature, saveLastFeature} from '../src/preferences';
+import {loadLastFeature, saveLastFeature, loadSummaryIntoDigest, saveSummaryIntoDigest} from '../src/preferences';
+import {syncNativeDigest, openNativeDigestApp} from '../src/nativeDigests';
 
 jest.mock('react-native', () => ({
   Alert: {alert: jest.fn()},
   DeviceEventEmitter: {addListener: jest.fn(() => ({remove: jest.fn()})), emit: jest.fn()},
   NativeModules: {
-    BoxTodoNative: {completeTask: jest.fn(async () => true), openTodo: jest.fn(async () => true)},
+    BoxTodoNative: {completeTask: jest.fn(async () => true), openTodo: jest.fn(async () => true),
+      noteRevision: jest.fn(async () => 'revision')},
+    SavedOcr: {readPages: jest.fn(async () => [{page: 0, text: 'The project improves delivery and reduces operating costs.'}])},
     ActionIcons: {getIcons: jest.fn(async () => ({
       page: 'data:image/png;base64,page-icon',
       todo: 'data:image/png;base64,todo-icon',
@@ -47,6 +50,13 @@ jest.mock('../src/digestStore', () => ({
   loadDigests: jest.fn(),
   loadScanCheckpoint: jest.fn(async () => null),
   loadNoteSummary: jest.fn(async path => ({summary: (await require('../src/digestStore').loadDigests())[path]?.summary})),
+  loadNoteData: jest.fn(async path => {
+    const store = require('../src/digestStore');
+    const digest = (await store.loadDigests())[path];
+    return {digest, checkpoint: await store.loadScanCheckpoint(path),
+      savedSummary: digest?.summary ? {summary: digest.summary, revision: 'revision'} : null};
+  }),
+  saveNoteSummary: jest.fn(async () => {}),
   confirmPossibleDate: jest.fn(),
   removeDateConfirmation: jest.fn(),
 }));
@@ -54,12 +64,19 @@ jest.mock('../src/navigation', () => ({openNotePage: jest.fn(async () => true)})
 jest.mock('../src/preferences', () => ({
   loadLastFeature: jest.fn(async () => 'home'),
   saveLastFeature: jest.fn(async () => {}),
+  loadSummaryIntoDigest: jest.fn(async () => true),
+  saveSummaryIntoDigest: jest.fn(async () => {}),
+}));
+jest.mock('../src/nativeDigests', () => ({
+  syncNativeDigest: jest.fn(async () => ({row: {id: '13'}})),
+  openNativeDigestApp: jest.fn(async () => {}),
 }));
 
 let renderer;
 beforeEach(() => {
   jest.clearAllMocks();
   loadLastFeature.mockResolvedValue('home');
+  loadSummaryIntoDigest.mockResolvedValue(true);
   NativeModules.FloatingLauncher.isEnabled.mockResolvedValue(false);
   NativeModules.FloatingLauncher.getNoteContext.mockResolvedValue({active: true, revision: 1});
   PluginCommAPI.getCurrentFilePath.mockResolvedValue({success: true, result: '/note.note'});
@@ -129,10 +146,51 @@ async function press(label) {
     await act(async () => renderer.root.findByProps({accessibilityLabel: label}).props.onPress());
     return;
   }
+
   const text = renderer.root.findAllByType('Text').find(item => item.props.children === label);
   expect(text).toBeDefined();
   await act(async () => text.parent.props.onPress());
 }
+
+test('Main menu persists Summary into digest ON/OFF and notifies the active-note refresh', async () => {
+  loadSummaryIntoDigest.mockResolvedValue(false);
+  await mount();
+  await press('Main menu');
+  await press('Summary into digest: OFF');
+  expect(saveSummaryIntoDigest).toHaveBeenCalledWith(true);
+  expect(DeviceEventEmitter.emit).toHaveBeenCalledWith('producteev_digest_option_changed', {path: '/note.note', enabled: true});
+  await press('Summary into digest: ON');
+  expect(saveSummaryIntoDigest).toHaveBeenLastCalledWith(false);
+});
+
+test('Create digest explicitly exports a fresh Summary even with automatic export OFF and opens the native app', async () => {
+  loadSummaryIntoDigest.mockResolvedValue(false);
+  await mount();
+  await press('Summary');
+  await press('Create digest');
+  expect(require('../src/digestStore').saveNoteSummary).toHaveBeenCalledWith(
+    '/note.note', expect.objectContaining({lines: expect.any(Array)}), 'revision');
+  expect(syncNativeDigest).toHaveBeenCalledWith('/note.note', expect.arrayContaining([
+    expect.stringContaining('project improves'),
+  ]));
+  expect(PluginManager.closePluginView).toHaveBeenCalled();
+  expect(openNativeDigestApp).toHaveBeenCalledTimes(1);
+  expect(syncNativeDigest.mock.invocationCallOrder[0]).toBeLessThan(openNativeDigestApp.mock.invocationCallOrder[0]);
+});
+
+test('Create digest does not launch the native app after a failed write or a stale note scope', async () => {
+  await mount();
+  await press('Summary');
+  syncNativeDigest.mockRejectedValueOnce(new Error('provider denied'));
+  await press('Create digest');
+  expect(openNativeDigestApp).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith('ProducteeV', expect.stringContaining('provider denied'));
+  syncNativeDigest.mockClear();
+  NativeModules.FloatingLauncher.getNoteContext.mockResolvedValue({active: false, revision: 2});
+  await press('Create digest');
+  expect(syncNativeDigest).not.toHaveBeenCalled();
+  expect(openNativeDigestApp).not.toHaveBeenCalled();
+});
 
 test('right-side navigation stays available and reference links open the original page', async () => {
   await mount();
@@ -166,7 +224,7 @@ test('completed pages self-refresh References while scanning without waiting for
     .toContain('Indexing in progress; showing completed pages.');
 });
 
-test('Summary wraps at most thirty rows using the Tasks title font and readable page links', async () => {
+test('Summary wraps at most fifteen rows using the Tasks title font and readable page links', async () => {
   loadDigests.mockResolvedValue({
     '/note.note': {
       updated: 1, references: [],
@@ -185,7 +243,7 @@ test('Summary wraps at most thirty rows using the Tasks title font and readable 
   });
   const links = renderer.root.findAllByType('Pressable').filter(item =>
     String(item.props.accessibilityLabel).startsWith('Open page'));
-  expect(links).toHaveLength(30);
+  expect(links).toHaveLength(15);
   for (const link of links) {
     let row = link.parent;
     while (row.type !== 'View') row = row.parent;
@@ -203,7 +261,7 @@ test('main menu explains features without a release label or Close button, with 
   await press('Main menu');
   const text = renderer.root.findAllByType('Text').map(item => item.props.children).join(' ');
   expect(text).toContain('Project specification #007');
-  expect(text).toContain('30 lines');
+  expect(text).toContain('10–15 lines');
   expect(text).toContain('15 dates');
   expect(text).toContain('unfold or fold');
   expect(text).not.toMatch(/ProducteeV \d+\.\d|Close/);

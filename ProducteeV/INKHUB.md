@@ -1,4 +1,4 @@
-# ProducteeV 1.4.4 - InkHub submission
+# ProducteeV 1.4.5 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,20 +6,20 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.4
-- **Build:** 31, Release
+- **Version:** 1.4.5
+- **Build:** 33, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.4.snplg`
+- **Plugin package:** `ProducteeV-1.4.5.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
 ### Short description
 
-Turn handwriting into tasks, references, boxed-date indexes and a native Digest, offline.
+Turn handwriting into tasks, references, boxed dates and fast summaries with optional native Digests.
 
 ### Full description
 
@@ -37,11 +37,14 @@ ProducteeV brings four practical views to your Supernote Nomad:
   straightens recognized date borders and pairs dates with the latest preceding
   Supernote headline, including headlines on earlier pages. Up to 15 newest
   dates fit on one screen.
-- **Summary and native Digest:** An offline extractive summarizer selects
-  up to 30 lines from OCR already saved by Supernote, without running new page
-  recognition. Summary uses the Tasks font size. Each note with a nonempty
-  Summary gets one automatically updated entry in Supernote's Digest app,
-  rather than another duplicate each time.
+- **Summary and native Digest:** An offline English/French summarizer condenses
+  representative body passages across the note into about 10–15 prose lines,
+  excluding recognized headlines, tasks and references. It reads OCR already
+  saved by Supernote, never running new page recognition, and uses the Tasks
+  font size. Main menu's **Summary into digest: ON/OFF** controls automatic
+  export (initially ON). OFF keeps Summary local and never deletes existing
+  native entries. **Create digest** works in either mode: it creates or updates
+  the note's managed entry and opens the native Digest app.
 
 Inline page icons return to the original pages from the plugin. A square
 shortcut at the bottom right folds and unfolds the panel. The gear immediately
@@ -52,6 +55,22 @@ Summary. Features refresh in that order without opening their tabs.
 Unchanged notes reuse their saved index and interrupted scans resume.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.5
+
+- Faster indexing: concurrent independent metadata reads, shared stroke samples,
+  one index snapshot read, and one geometry save per changed page.
+- Whole-note English/French prose summaries target 10–15 lines; short notes are
+  never padded. Recognized headlines, open/completed tasks and references are
+  excluded, including multi-sentence feature labels.
+- Wrapped OCR clauses are reconstructed before ranking. Verb-bearing body prose
+  is preferred to isolated labels, and oversized sentences are not silently cut.
+- Cached Summary skips OCR reads and index writes when its source and exclusions
+  are unchanged.
+- Persisted **Summary into digest: ON/OFF** in Main menu; initially ON.
+- **Create digest** in Summary creates/updates the native entry and opens Digest,
+  even with automatic export OFF. It does not open a specific editing screen.
+- Upgrade retains existing tasks, indexes, preferences and native Digest ownership.
 
 ### What's new in 1.4.4
 
@@ -116,9 +135,10 @@ editor. Every feature, including task totals, follows the active note.
   without retroactively creating To-Do items.
 - The native Digest source label identifies the note but is not a clickable
   backlink. Use ProducteeV's page icons to open source pages.
-- Native Digest integration depends on the installed provider. Failures are
-  reported without discarding the plugin index. Generated entries found to
-  have been edited outside ProducteeV are reported as conflicts.
+- Native Digest integration depends on the installed provider. Failures and
+  identity/readback conflicts are reported without discarding the plugin index.
+  The plugin-managed entry's body is replaced on refresh; edits to that generated
+  body may be overwritten. Unrelated manual entries are never edited or deleted.
 - Foreground monitoring uses the privileged Nomad plugin host's task-stack API.
   Unsupported hosts report an error and keep the shortcut and note work
   disabled rather than showing an unscoped overlay. No polling service is used.
@@ -155,7 +175,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.4.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.5.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;
