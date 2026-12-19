@@ -10,10 +10,23 @@ import {
   isSquarePath,
   isTickInBox,
   linkInfo,
+  readStrokePoints,
   remindersFor,
   taskUrl,
   textBandRect,
 } from '../src/geometry';
+
+test('unavailable stroke samples are requested and warned about only once per page scan', async () => {
+  const points = {size: jest.fn(async () => -1), getRange: jest.fn()};
+  const element = {numInPage: 3, stroke: {points}};
+  const warn = jest.fn();
+  const cache = new Map();
+  await expect(readStrokePoints(element, {width: 100, height: 100}, warn, cache)).resolves.toEqual([]);
+  await expect(readStrokePoints(element, {width: 100, height: 100}, warn, cache)).resolves.toEqual([]);
+  expect(points.size).toHaveBeenCalledTimes(1);
+  expect(points.getRange).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(1);
+});
 
 /** Points along a polyline, `n` per segment. */
 function trace(vertices, n = 12) {

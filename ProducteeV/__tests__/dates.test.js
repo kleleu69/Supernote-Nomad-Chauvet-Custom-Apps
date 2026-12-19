@@ -82,14 +82,24 @@ test('a date links to the last readable headline before it, not one below it', (
   expect(result[0]).toMatchObject({title: 'Far above', titlePage: 2});
 });
 
-test('a page with no earlier headline uses the last preceding page, never a later page', () => {
+test('a page with no headline uses the last preceding page, never a later page', () => {
   const titles = [{page: 0, y: 900, text: 'Distant'}, {page: 4, y: 10, text: 'Next'},
     {page: 2, y: 900, text: 'Previous'}];
   expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles)[0])
     .toMatchObject({title: 'Previous', titlePage: 2});
   expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles.filter(title => title.page !== 2))[0])
     .toMatchObject({title: 'Distant', titlePage: 0});
-  expect(recentDates([{page: 0, y: 1, text: '02/12/2026'}], titles)[0].title).toBe('');
+  expect(recentDates([{page: 0, y: 1, text: '02/12/2026'}], titles)[0].title).toBe('Distant');
+});
+
+test('a date above all page headlines uses the first readable headline on that page', () => {
+  const result = recentDates([{page: 188, x: 700, y: 37, text: '02/12/2026'}], [
+    {page: 187, x: 300, y: 30, text: 'Previous page'},
+    {page: 188, x: 100, y: 500, text: 'Later section'},
+    {page: 188, x: 100, y: 237, text: 'Page heading'},
+    {page: 188, x: 100, y: 100, text: ''},
+  ]);
+  expect(result[0]).toMatchObject({title: 'Page heading', titlePage: 188});
 });
 
 test('a headline beside the date may precede it when its top is above the date', () => {
@@ -167,6 +177,53 @@ function borderStroke(num, vertices, layerNum = 0) {
       getRange: async () => points.map(point => ({x: point.y, y: 1000 - point.x}))}}};
 }
 
+test('reads candidate rectangle strokes in bounded batches while preserving their order', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let active = 0;
+  let maximum = 0;
+  const elements = Array.from({length: 10}, (_, i) => {
+    const y = 30 + i * 70;
+    const element = borderStroke(i + 1, [[100, y], [400, y], [400, y + 40], [100, y + 40], [100, y]]);
+    element.stroke.points.size = jest.fn(async () => {
+      active++;
+      maximum = Math.max(maximum, active);
+      await gate;
+      active--;
+      return 5;
+    });
+    return element;
+  });
+  const pending = dateRectangles(elements, {width: 1000, height: 1000});
+  await Promise.resolve();
+  expect(elements.filter(element => element.stroke.points.size.mock.calls.length)).toHaveLength(8);
+  release();
+  const rectangles = await pending;
+  expect(maximum).toBe(8);
+  expect(rectangles.map(rectangle => rectangle.element)).toEqual(elements);
+});
+
+test('waits for other candidate reads to finish before reporting a read error', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const bad = borderStroke(1, [[100, 100], [400, 100], [400, 140], [100, 140], [100, 100]]);
+  const slow = borderStroke(2, [[100, 200], [400, 200], [400, 240], [100, 240], [100, 200]]);
+  bad.stroke.points.size = async () => { throw new Error('point read failed'); };
+  let finished = false;
+  slow.stroke.points.size = async () => {
+    await gate;
+    finished = true;
+    return 5;
+  };
+  const pending = dateRectangles([bad, slow], {width: 1000, height: 1000});
+  const rejected = pending.then(() => null, error => error);
+  await Promise.resolve();
+  expect(finished).toBe(false);
+  release();
+  expect(await rejected).toEqual(new Error('point read failed'));
+  expect(finished).toBe(true);
+});
+
 test('joins separated lines and an open three-sided stroke without joining adjacent boxes', async () => {
   const elements = [
     borderStroke(1, [[100, 100], [400, 100]]), borderStroke(2, [[400, 100], [400, 160]]),
@@ -238,8 +295,32 @@ test('straightens only the existing border into native geometry on its original 
   })], 3, 2);
   expect(rectangle.element.type).toBe(0);
   expect(commApi.recycleElement).toHaveBeenCalledWith('geometry');
-  await straightenDateRectangles([{...rectangle, element: {type: 700}}], 3, commApi, async () => {});
+  await straightenDateRectangles([{...rectangle, element: {type: 700, geometry: {
+    type: 'GEO_polygon', points: [{x: 400, y: 500}, {x: 600, y: 500}, {x: 600, y: 540},
+      {x: 400, y: 540}, {x: 400, y: 500}],
+  }}}], 3, commApi, async () => {});
   expect(commApi.createElement).toHaveBeenCalledTimes(1);
+});
+
+test('straightens a detected rough polygon and leaves the resulting rectangle unchanged on rescan', async () => {
+  const element = {type: 700, numInPage: 7, layerNum: 2, geometry: {type: 'GEO_polygon', points: [
+    {x: 400, y: 500}, {x: 600, y: 501}, {x: 602, y: 540},
+    {x: 401, y: 542}, {x: 400, y: 512},
+  ]}};
+  const api = {
+    createElement: jest.fn(async () => ({success: true, result: {type: 700, uuid: 'geometry'}})),
+    modifyPageElements: jest.fn(async shapes => {
+      element.geometry = shapes[0].geometry;
+      return {success: true, result: [7]};
+    }),
+    recycleElement: jest.fn(),
+  };
+  const first = await dateRectangles([element], {width: 1000, height: 1000});
+  expect(first).toHaveLength(1);
+  expect(await straightenDateRectangles(first, 3, api, async () => {})).toBe(true);
+  const second = await dateRectangles([element], {width: 1000, height: 1000});
+  expect(await straightenDateRectangles(second, 3, api, async () => {})).toBe(false);
+  expect(api.modifyPageElements).toHaveBeenCalledTimes(1);
 });
 
 test('failed or cancelled straightening is reported and always releases the temporary geometry', async () => {

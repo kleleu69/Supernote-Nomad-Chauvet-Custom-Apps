@@ -1,4 +1,4 @@
-# ProducteeV 1.4.7 - InkHub submission
+# ProducteeV 1.4.20 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.7
-- **Build:** 50, Release
+- **Version:** 1.4.20
+- **Build:** 56, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.7.snplg`
+- **Plugin package:** `ProducteeV-1.4.20.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -35,8 +35,10 @@ ProducteeV brings four practical views to your Supernote Nomad:
   handwritten hash marks become neat native geometry.
 - **Recent:** Enclose a date including its year in a rectangle. ProducteeV
   recognizes supported single- and multi-stroke borders and snapped lines,
-  straightens them only when the contents are an exact date, and pairs dates with the last
-  readable Supernote headline before the date in note order. Tap a headline
+  straightens them only when the contents are an exact date, and pairs dates with
+  the last preceding readable headline on the same page. If none precedes the
+  date, it uses the first readable headline on that page, then an earlier page
+  only if the page has no readable headline. Tap a headline
   to open its source. Main menu offers common date formats, defaulting to
   DD/MM/YYYY (DD/MM/AAAA). The newest 15 dates are shown; the list scrolls
   when the available height is too small for the buttons.
@@ -58,6 +60,49 @@ Summary. Features refresh in that order without opening their tabs.
 Unchanged notes reuse their saved index and interrupted scans resume.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 1.4.20
+
+- Keep page reads and handwriting recognition sequential after device benchmarks showed no meaningful benefit from overlapping them.
+
+### What's new in 1.4.17
+
+- Skip unnecessary stroke reads for shapes that cannot be task boxes.
+
+### What's new in 1.4.16
+
+- Reduce repeated list refreshes during indexing while still saving every completed page.
+
+### What's new in 1.4.15
+
+- Read candidate date-border strokes in bounded batches.
+
+### What's new in 1.4.14
+
+- Avoid repeatedly straightening task squares and checkmarks for one-pixel native rounding differences.
+
+### What's new in 1.4.13
+
+- Retry interrupted scans after note activity settles, including events with no
+  stroke data.
+- Straighten detected rough native polygons around exact dates.
+- Avoid repeated SDK reads for unavailable stroke samples.
+
+### What's new in 1.4.12
+
+- Experimental cross-revision prefix reuse is disabled pending validation with
+  real edits, page moves, and synchronization.
+- Revision-conflict retries continue only when additional pages are completed.
+
+### What's new in 1.4.9
+
+- A revision conflict gets one automatic retry after the note is idle; repeated
+  conflicts stop and are reported. Changed revisions still restart safely.
+
+### What's new in 1.4.8
+
+- Dates above a page's first headline now use that same-page headline rather
+  than one from an earlier page. Existing indexes can be reused.
 
 ### What's new in 1.4.7
 
@@ -146,7 +191,7 @@ editor. Every feature, including task totals, follows the active note.
   are preserved.
 - Neat native hash marks and equal-sized empty/ticked task squares.
 - Trailing-hash references and completion of checked tracked tasks during indexing.
-- Boxed dates associated with preceding headlines, limited to the newest 15.
+- Boxed dates associated with page headlines, limited to the newest 15.
 - Faster cached indexing, inline native action icons and thin separators.
 - Fixed square floating shortcut, last-feature memory and clearer feature descriptions.
 - Removed Review OCR and the redundant Close button.
@@ -209,7 +254,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.7.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.20.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

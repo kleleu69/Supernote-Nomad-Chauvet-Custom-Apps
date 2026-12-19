@@ -54,6 +54,7 @@ jest.mock('../src/digests', () => ({
     return schedule;
   },
   scanCurrentNote: mockScanDigest,
+  NoteRevisionChangedError: jest.requireActual('../src/digests').NoteRevisionChangedError,
   summaryExclusions: jest.requireActual('../src/digests').summaryExclusions,
   refreshSavedSummary: jest.requireActual('../src/digests').refreshSavedSummary,
 }));
@@ -216,6 +217,80 @@ test('a failed index retries after its note revision changes, while successful i
   mockDigestScheduler.run();
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(mockScanDigest).toHaveBeenCalledTimes(2);
+});
+
+test('revision conflicts receive one idle retry and then stop without looping', async () => {
+  const {NoteRevisionChangedError} = require('../src/digests');
+  const {ToastAndroid} = require('react-native');
+  const before = mockScanDigest.mock.calls.length;
+  mockDigestScheduler.schedule.mockClear();
+  mockScanDigest.mockRejectedValueOnce(new NoteRevisionChangedError())
+    .mockRejectedValueOnce(new NoteRevisionChangedError());
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  for (let i = 0; i < 30 && !mockDigestScheduler.schedule.mock.calls.length; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 1);
+  expect(mockDigestScheduler.schedule).toHaveBeenCalledTimes(1);
+
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
+  expect(mockDigestScheduler.schedule).toHaveBeenCalledTimes(1);
+  expect(ToastAndroid.show).toHaveBeenCalledWith(
+    'ProducteeV index failed: The note changed while indexing; try again', ToastAndroid.LONG,
+  );
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
+
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 3);
+});
+
+test('a later revision conflict retries again only after completing another page', async () => {
+  const {NoteRevisionChangedError} = require('../src/digests');
+  const before = mockScanDigest.mock.calls.length;
+  const failAfter = page => async (...args) => {
+    args[6](page, 3);
+    throw new NoteRevisionChangedError();
+  };
+  mockDigestScheduler.schedule.mockClear();
+  mockScanDigest.mockImplementationOnce(failAfter(1))
+    .mockImplementationOnce(failAfter(2))
+    .mockImplementationOnce(failAfter(2));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  for (let i = 0; i < 30 && mockDigestScheduler.schedule.mock.calls.length < 1; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  mockDigestScheduler.run();
+  for (let i = 0; i < 30 && mockDigestScheduler.schedule.mock.calls.length < 2; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 3);
+  expect(mockDigestScheduler.schedule).toHaveBeenCalledTimes(2);
+});
+
+test('pen activity during a scan schedules another idle attempt even without stroke data', async () => {
+  let fail;
+  const before = mockScanDigest.mock.calls.length;
+  mockScanDigest.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  for (let i = 0; i < 30 && !fail; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  expect(fail).toBeDefined();
+  mockDigestScheduler.schedule.mockClear();
+  mockPenListeners.event_pen_up.onMsg([]);
+  expect(mockDigestScheduler.schedule).toHaveBeenCalled();
+  fail(new Error('The note changed while indexing; try again'));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  mockDigestScheduler.run();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  expect(mockScanDigest).toHaveBeenCalledTimes(before + 2);
 });
 
 test('indexing reconciles the resized tracked square and completes its existing checked task', async () => {
@@ -445,6 +520,29 @@ test('Summary refreshes after the first durable dates/references checkpoint with
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(mockSaveDigest).toHaveBeenCalledTimes(saved + 1);
   expect(mockSyncNativeDigest).toHaveBeenCalledTimes(exported + 1);
+});
+
+test('checkpoints remain durable on every page while list refreshes are batched', async () => {
+  const {DeviceEventEmitter} = require('react-native');
+  const {saveScanCheckpoint} = require('../src/digestStore');
+  let emitted;
+  let saved;
+  mockScanDigest.mockImplementationOnce(async (...args) => {
+    const checkpoint = args[12].onCheckpoint;
+    await checkpoint({pages: [{page: 0, text: ''}], totalPages: 21});
+    DeviceEventEmitter.emit.mockClear();
+    saveScanCheckpoint.mockClear();
+    for (let count = 2; count <= 21; count++) {
+      await checkpoint({pages: Array.from({length: count}, (_, page) => ({page, text: ''})), totalPages: 21});
+    }
+    emitted = DeviceEventEmitter.emit.mock.calls.filter(call => call[0] === 'boxtodo_changed').length;
+    saved = saveScanCheckpoint.mock.calls.length;
+    return {};
+  });
+  mockEvents.producteev_refresh_digest('/Note/test.note');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(saved).toBe(20);
+  expect(emitted).toBe(3);
 });
 
 test('automatic Digest OFF still generates local Summary without writing to the native provider', async () => {

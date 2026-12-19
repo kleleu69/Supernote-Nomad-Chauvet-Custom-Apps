@@ -471,12 +471,26 @@ function validateCheckpoint(checkpoint) {
       !['dateLines', 'dateTitles'].every(key => checkpoint[key].every(item => Number.isFinite(item.y))) ||
       !Array.isArray(checkpoint.warnings) || !checkpoint.warnings.every(item =>
         Number.isInteger(item?.page) && item.page >= 0 && item.page < checkpoint.pages.length &&
-        Array.isArray(item.parts) && item.parts.every(part => typeof part === 'string'))) {
+        Array.isArray(item.parts) && item.parts.every(part => typeof part === 'string')) ||
+      (checkpoint.noteAnchor != null && !validNoteAnchor(checkpoint.noteAnchor))) {
     throw new Error('Invalid ProducteeV scan checkpoint; use Refresh index to restart.');
   }
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete, dateFormat = 'DD/MM/YYYY'} = {}) {
+function validNoteAnchor(anchor) {
+  return anchor && typeof anchor.length === 'string' && /^[1-9]\d{0,9}$/.test(anchor.length) &&
+    Number(anchor.length) <= 4294967295 && typeof anchor.digest === 'string' && /^[0-9a-f]{64}$/.test(anchor.digest);
+}
+
+function retainCheckpointPrefix(checkpoint, pages, totalPages, revision) {
+  const retained = {...checkpoint, totalPages, revision, pages: checkpoint.pages.slice(0, pages)};
+  for (const key of ['headings', 'dateLines', 'dateTitles', 'referenceLines', 'warnings']) {
+    retained[key] = checkpoint[key].filter(item => item.page < pages);
+  }
+  return retained;
+}
+
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete, dateFormat = 'DD/MM/YYYY', onTiming} = {}) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (checkpoint) validateCheckpoint(checkpoint);
@@ -487,21 +501,28 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   const linesForDates = saved?.dateLines.slice() || [];
   const referenceLines = saved?.referenceLines.slice() || [];
   const issues = new Map((saved?.warnings || []).map(item => [item.page, new Set(item.parts)]));
+  const timing = {fetch: 0, size: 0, detection: 0, ocr: 0, checkpoint: 0};
   const state = () => ({
     headings: headings.slice(), pages: pages.slice(), dateLines: linesForDates.slice(),
     dateTitles: titlesForDates.slice(), referenceLines: referenceLines.slice(),
     warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
   });
   const saveCheckpoint = async () => {
-    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, detectionVersion: 4, totalPages: count, ...state()});
+    if (onCheckpoint) {
+      const start = Date.now();
+      await onCheckpoint({checkpointVersion: 1, indexVersion: 4, detectionVersion: 4, totalPages: count, ...state()});
+      timing.checkpoint += Date.now() - start;
+    }
   };
   await saveCheckpoint();
   if (onProgress) onProgress(pages.length, count);
   for (let page = pages.length; page < count; page++) {
     if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
+    let start = Date.now();
     const [elementResponse, titleResponse] = await Promise.allSettled([
       fileApi.getElements(page, path), fileApi.getTitles(path, [page]),
     ]);
+    timing.fetch += Date.now() - start;
     if (elementResponse.status === 'rejected') throw elementResponse.reason;
     const elements = result(elementResponse.value, `Page ${page + 1}`);
     if (!Array.isArray(elements)) throw new Error(`Invalid elements on page ${page + 1}`);
@@ -515,7 +536,9 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         .map(element => element.textBox.textContentFull);
       let size;
       if (strokes.length || textBoxes.length || elements.some(element => element?.type === 700)) {
+        start = Date.now();
         size = result(await fileApi.getPageSize(path, page), `Page size ${page + 1}`);
+        timing.size += Date.now() - start;
         if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) {
           throw new Error(`Invalid page size on page ${page + 1}`);
         }
@@ -532,7 +555,9 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         const key = selected.map(element => elements.indexOf(element)).join(',');
         let response = recognitionCache.get(key);
         if (!response) {
+          const ocrStart = Date.now();
           response = await commApi.recognizeElements(selected, size);
+          timing.ocr += Date.now() - ocrStart;
           recognitionCache.set(key, response);
         }
         if (response?.success === false && response.error?.code === 117) {
@@ -549,9 +574,11 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       };
       const pointsCache = new Map();
       const protectedNums = new Set(titles.flatMap(title => title?.controlTrailNums || []));
+      start = Date.now();
       const rectangles = size ? await dateRectangles(elements.filter(element => !protectedNums.has(element?.numInPage)),
         size, message => warn(`date borders: ${message}`), pointsCache) : [];
       const symbols = size ? await pageSymbols(elements, size, protectedNums, message => warn(`symbols: ${message}`), pointsCache) : {hashes: [], squares: []};
+      timing.detection += Date.now() - start;
       const outlines = new Set(rectangles.flatMap(rectangle => rectangle.elements || [rectangle.element]));
       const hashParts = new Set(symbols.hashes.flatMap(hash => hash.elements));
       const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
@@ -617,7 +644,6 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         if (dateText) {
           linesForDates.push({page, x: (box.x1 + box.x2) / 2, y: box.y1, text: dateText, boxed: true});
           if (dateFromLine(dateText, true, dateFormat) &&
-              (rectangle.sides || rectangle.element.type === 0) &&
               (rectangle.elements || [rectangle.element]).every(element => !protectedNums.has(element.numInPage))) {
             datesToStraighten.push(rectangle);
           }
@@ -653,6 +679,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
     if (onPageComplete) await onPageComplete(page);
     await saveCheckpoint();
     if (onProgress) onProgress(page + 1, count);
+    if (onTiming && ((page + 1) % 20 === 0 || page + 1 === count)) onTiming(page + 1, {...timing});
   }
   return deriveDigest({
     updated: Date.now(),
@@ -691,7 +718,15 @@ export async function refreshSavedSummary(path, savedOcr, native, assertCurrent,
   return summary;
 }
 
-export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0, dateFormat = 'DD/MM/YYYY'} = {}) {
+export class NoteRevisionChangedError extends Error {
+  constructor(stage = 'checking the note') {
+    super('The note changed while indexing; try again');
+    this.name = 'NoteRevisionChangedError';
+    this.stage = stage;
+  }
+}
+
+export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, activityVersion, onProgress, previous, force = false, onTaskSquares, assertScope = async () => {}, onWarning, {checkpoint, onCheckpoint, contentVersion = () => 0, dateFormat = 'DD/MM/YYYY', checkpointProof, onIncremental = () => {}, onTiming} = {}) {
   const version = activityVersion();
   const inkVersion = contentVersion();
   const currentPath = async () => {
@@ -708,15 +743,47 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
     validateCheckpoint(checkpoint);
     if (typeof checkpoint.revision !== 'string') throw new Error('Invalid checkpoint note revision.');
   }
-  let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 4 ? checkpoint : null;
-  const checkCurrent = async () => {
-    if (version !== activityVersion() || await currentPath() !== path ||
-        revision !== await native.noteRevision(path) || version !== activityVersion()) {
+  const checkCurrent = async (stage = 'checking the note') => {
+    if (version !== activityVersion() || await currentPath() !== path) {
       throw new Error('The note changed while indexing; try again');
     }
+    const currentRevision = await native.noteRevision(path);
+    if (version !== activityVersion()) throw new Error('The note changed while indexing; try again');
+    if (revision !== currentRevision) throw new NoteRevisionChangedError(stage);
   };
   const reusable = !force && previous?.indexVersion === 4 && previous.detectionVersion === 4 && previous.revision === revision &&
     Array.isArray(previous.pages);
+  let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 4 ? checkpoint : null;
+  const proofAvailable = checkpointProof && typeof checkpointProof.captureCheckpointAnchor === 'function' &&
+    typeof checkpointProof.compareCheckpointAnchor === 'function';
+  let noteAnchor = savedCheckpoint?.noteAnchor || (reusable && previous.noteAnchor) || null;
+  if (noteAnchor && !validNoteAnchor(noteAnchor)) throw new Error('Invalid ProducteeV note checkpoint anchor.');
+  if (!force && !reusable && !savedCheckpoint && proofAvailable) {
+    let candidate = checkpoint?.detectionVersion === 4 && checkpoint.noteAnchor ? checkpoint : null;
+    if (!candidate && previous?.indexVersion === 4 && previous.detectionVersion === 4 && previous.noteAnchor &&
+        Array.isArray(previous.pages)) {
+      candidate = {...previous, checkpointVersion: 1, totalPages: previous.pages.length};
+    }
+    if (candidate) {
+      validateCheckpoint(candidate);
+      const proof = await checkpointProof.compareCheckpointAnchor(path, candidate.noteAnchor.length, candidate.noteAnchor.digest);
+      await checkCurrent('checking incremental progress');
+      if (!proof || !Number.isInteger(proof.reusablePages) || !Number.isInteger(proof.pageCount) ||
+          proof.reusablePages < 0 || proof.pageCount < 0 || proof.reusablePages > proof.pageCount ||
+          typeof proof.reason !== 'string') {
+        throw new Error('Invalid ProducteeV note checkpoint proof.');
+      }
+      const pages = Math.min(candidate.pages.length, proof.reusablePages);
+      onIncremental(`${proof.reason}; retaining ${pages} completed pages`);
+      if (pages) savedCheckpoint = retainCheckpointPrefix(candidate, pages, proof.pageCount, revision);
+    }
+  }
+  if (proofAvailable && !noteAnchor) {
+    noteAnchor = await checkpointProof.captureCheckpointAnchor(path);
+    await checkCurrent('capturing incremental progress');
+    if (noteAnchor && !validNoteAnchor(noteAnchor)) throw new Error('Invalid ProducteeV note checkpoint anchor.');
+    if (!noteAnchor) onIncremental('Note format does not support incremental checkpoint proof');
+  }
   let geometryChanged = false;
   const updateCheckpointRevision = async () => {
     // A concurrent pen edit must not make earlier page recognition look current.
@@ -728,26 +795,28 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   };
   const digest = reusable ? deriveDigest(previous, previous.corrections || [], previous.dateCorrections || [], dateFormat) :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
-      if (await straightenDateRectangles(rectangles, page, commApi, checkCurrent)) geometryChanged = true;
+      if (await straightenDateRectangles(rectangles, page, commApi,
+        () => checkCurrent('processing date geometry'))) geometryChanged = true;
     }, async (page, symbols) => {
       const changes = [...symbols.hashes, ...symbols.squares].flatMap(symbol => symbol.changes);
       if (changes.length) {
-        await replaceGeometries(changes, page, commApi, checkCurrent);
+        await replaceGeometries(changes, page, commApi, () => checkCurrent('processing symbol geometry'));
         if (version !== activityVersion() || await currentPath() !== path) {
           throw new Error('The note changed while straightening note symbols');
         }
         geometryChanged = true;
       }
       if (onTaskSquares && symbols.squares.length) {
-        await checkCurrent();
+        await checkCurrent('reconciling task squares');
         await onTaskSquares(page, symbols.squares);
       }
     }, onWarning, {
       checkpoint: savedCheckpoint,
       dateFormat,
+      onTiming,
       onPageComplete: async () => {
         if (!geometryChanged) return;
-        await checkCurrent();
+        await checkCurrent('saving page geometry');
         if (result(await noteApi.saveCurrentNote(), 'Save page geometry') !== true) {
           throw new Error('Could not save the straightened page geometry');
         }
@@ -756,14 +825,11 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
         geometryChanged = false;
       },
       onCheckpoint: async snapshot => {
-        await checkCurrent();
-        savedCheckpoint = {...snapshot, revision};
+        await checkCurrent('saving a scan checkpoint');
+        savedCheckpoint = {...snapshot, revision, ...(noteAnchor ? {noteAnchor} : {})};
         if (onCheckpoint) await onCheckpoint(savedCheckpoint);
       },
     });
-  if (version !== activityVersion() || await currentPath() !== path ||
-      revision !== await native.noteRevision(path) || version !== activityVersion()) {
-    throw new Error('The note changed while indexing; try again');
-  }
-  return {...digest, revision};
+  await checkCurrent('completing the index');
+  return {...digest, revision, ...(noteAnchor ? {noteAnchor} : {})};
 }

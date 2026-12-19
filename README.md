@@ -52,7 +52,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.7** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.20** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -187,8 +187,9 @@ layer; the date handwriting is not changed. Recognition is conservative and
 may miss incomplete or ambiguous borders. Other boxes and
 ambiguous OCR numbers are left untouched. Indexing now makes these targeted
 shape edits to the current note, saving them before reading the next page.
-Each date is paired with the last readable Supernote headline before it in
-note order (any title style), including earlier pages. Later headlines are never used.
+Each date is paired with the last readable headline before it on the same page.
+If there is none, the first readable headline on that page is used, even below
+the date. Only pages without a readable headline fall back to an earlier page.
 Tap a headline to open its page; the separate page icon opens the boxed date's page.
 Up to 15 newest dates have single-line, ellipsized headlines and source-page
 icons; the list scrolls when the available height cannot fit the buttons.

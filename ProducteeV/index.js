@@ -22,7 +22,7 @@ import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
-import {createIdleScheduler, refreshSavedSummary, scanCurrentNote, summaryExclusions} from './src/digests';
+import {createIdleScheduler, NoteRevisionChangedError, refreshSavedSummary, scanCurrentNote, summaryExclusions} from './src/digests';
 import {loadNoteData, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
 import {loadSummaryIntoDigest, loadDateFormat} from './src/preferences';
 import {syncNativeDigest} from './src/nativeDigests';
@@ -85,6 +85,7 @@ async function restoreCurrentNoteLauncher() {
   await restoreFloatingLauncher(note?.path);
   if (note) {
     digestFailures.delete(note.path);
+    digestRevisionRetries.delete(note.path);
     digestUpdatedAt.delete(note.path);
     scheduleNoteDigest();
   }
@@ -190,6 +191,7 @@ let digestBusy = false;
 let digestRescanPending = false;
 const digestUpdatedAt = new Map();
 const digestFailures = new Map();
+const digestRevisionRetries = new Map();
 const exportedSummaries = new Map();
 let noteActivityVersion = 0;
 let noteContentVersion = 0;
@@ -206,6 +208,7 @@ async function updateNoteDigests(path, force = false) {
   if (!path || !/\.note$/i.test(path)) return;
   const note = await readActiveNote();
   if (!note || note.path !== path) return;
+  if (force) digestRevisionRetries.delete(path);
   if (!force && digestFailures.has(path) &&
       digestFailures.get(path) === await BoxTodoNative.noteRevision(path)) return;
   if (digestBusy) {
@@ -216,7 +219,9 @@ async function updateNoteDigests(path, force = false) {
   const now = Date.now();
   if (!force && now - (digestUpdatedAt.get(path) || 0) < 5 * 60 * 1000) return;
   digestBusy = true;
+  const startedAt = Date.now();
   const version = noteActivityVersion;
+  let completedPages = 0;
   let summaryAttempted = false;
   let previousIndex;
   let cachedSummary;
@@ -276,22 +281,33 @@ async function updateNoteDigests(path, force = false) {
       (page, total) => {
         if (!progressStarted && page > 0) blog(`[digest] Resuming after ${page}/${total} completed pages`);
         progressStarted = true;
+        completedPages = page;
+        if (page > 0 && (page % 10 === 0 || page === total)) {
+          blog(`[digest] Progress ${page}/${total} in ${Date.now() - startedAt} ms`);
+        }
         DeviceEventEmitter.emit('producteev_index_progress', {path, page, total});
       },
       previousIndex, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
+      // Cross-revision prefix reuse remains disabled until real edit and sync validation.
       {checkpoint, onCheckpoint: async snapshot => {
         await saveScanCheckpoint(path, snapshot);
-        DeviceEventEmitter.emit('boxtodo_changed');
+        if (snapshot.pages.length === 1 || snapshot.pages.length % 10 === 0 ||
+            snapshot.pages.length === snapshot.totalPages) {
+          DeviceEventEmitter.emit('boxtodo_changed');
+        }
         if (snapshot.pages.length) await refreshSummary(snapshot);
       },
-        contentVersion: () => noteContentVersion, dateFormat: await loadDateFormat()},
+        contentVersion: () => noteContentVersion, dateFormat: await loadDateFormat(),
+        onTiming: (page, timing) => blog(`[digest timing] ${page} pages: fetch=${timing.fetch}ms size=${timing.size}ms detection=${timing.detection}ms OCR=${timing.ocr}ms checkpoint=${timing.checkpoint}ms`)},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);
     await refreshSummary(digest, true);
+    blog(`[digest] Completed index in ${Date.now() - startedAt} ms`);
     digestFailures.delete(path);
+    digestRevisionRetries.delete(path);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
   } catch (e) {
@@ -303,13 +319,25 @@ async function updateNoteDigests(path, force = false) {
         if (error instanceof NoteContextChangedError) return;
         throw error;
       }
-      digestRescanPending = false;
-      try {
-        digestFailures.set(path, await BoxTodoNative.noteRevision(path));
-      } catch (error) {
-        blog(`[digest] Could not record failed note revision: ${String(error)}`);
+      const lastRetryPage = digestRevisionRetries.get(path);
+      if (e instanceof NoteRevisionChangedError && (lastRetryPage === undefined || completedPages > lastRetryPage)) {
+        digestRevisionRetries.set(path, completedPages);
+        digestFailures.delete(path);
+        digestUpdatedAt.delete(path);
+        digestRescanPending = true;
+        blog(`[digest] Revision changed while ${e.stage}; retrying after the note is idle`);
+      } else {
+        digestRescanPending = false;
+        try {
+          digestFailures.set(path, await BoxTodoNative.noteRevision(path));
+        } catch (error) {
+          blog(`[digest] Could not record failed note revision: ${String(error)}`);
+        }
+        toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
       }
-      toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
+    } else if (activeNotePath === path && version !== noteActivityVersion) {
+      digestRescanPending = true;
+      blog('[digest] Note activity interrupted indexing; retrying after idle');
     }
   } finally {
     await refreshSummary();
@@ -550,6 +578,7 @@ async function handlePenUp(els, timingTicket) {
     if (!note) return;
     const path = note.path;
     digestFailures.delete(path);
+    digestRevisionRetries.delete(path);
     digestUpdatedAt.delete(path);
     const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
     if (typeof page0 !== 'number') return;
@@ -634,6 +663,12 @@ PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {
     noteContentVersion++;
     noteActivityVersion++;
+    if (activeNotePath) {
+      digestFailures.delete(activeNotePath);
+      digestRevisionRetries.delete(activeNotePath);
+      digestUpdatedAt.delete(activeNotePath);
+      scheduleNoteDigest();
+    }
     handlePenUp(els, penTiming.ticket());
   },
 });
@@ -678,6 +713,7 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
       .then(note => {
         if (note) {
           digestFailures.delete(note.path);
+          digestRevisionRetries.delete(note.path);
           digestUpdatedAt.delete(note.path);
           scheduleNoteDigest();
           DeviceEventEmitter.emit('boxtodo_changed');

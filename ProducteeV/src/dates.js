@@ -107,11 +107,15 @@ export function recentDates(lines, titles, format = 'DD/MM/YYYY') {
     const matches = String(line.text).matchAll(
       /\d{1,4}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}(?!\d)|\d{1,2}(?:st|nd|rd|th|er)?\s+[a-zÀ-ÿ]+\.?\s+\d{4}(?!\d)/gi,
     );
-    const previous = titles.filter(title => title.text.trim() &&
-      (title.page < line.page || (title.page === line.page && title.y <= line.y &&
-        !(Number.isFinite(title.x) && Number.isFinite(line.x) && title.x > line.x &&
-          title.y + (Number.isFinite(title.height) ? title.height : 0) >= line.y))))
-      .sort((a, b) => b.page - a.page || b.y - a.y || (b.x || 0) - (a.x || 0))[0];
+    const readable = titles.filter(title => title.text.trim());
+    const samePage = readable.filter(title => title.page === line.page);
+    const previous = samePage.filter(title => title.y <= line.y &&
+      !(Number.isFinite(title.x) && Number.isFinite(line.x) && title.x > line.x &&
+        title.y + (Number.isFinite(title.height) ? title.height : 0) >= line.y))
+      .sort((a, b) => b.y - a.y || (b.x || 0) - (a.x || 0))[0] ||
+      samePage.sort((a, b) => a.y - b.y || (a.x || 0) - (b.x || 0))[0] ||
+      readable.filter(title => title.page < line.page)
+        .sort((a, b) => b.page - a.page || b.y - a.y || (b.x || 0) - (a.x || 0))[0];
     const entries = [];
     let start = 0;
     for (const match of matches) {
@@ -244,6 +248,23 @@ async function joinedDateRectangles(elements, size, excluded, onUnavailable, poi
 }
 
 export async function dateRectangles(elements, size, onUnavailable, pointsCache) {
+  const cache = pointsCache || new Map();
+  const candidates = [...new Set(elements.filter(element => {
+    if (element?.title || element?.link || element?.type !== 0 || !element.stroke?.points) {
+      return false;
+    }
+    const box = bounds(element);
+    return box && box.x2 - box.x1 >= 1.15 * (box.y2 - box.y1) &&
+      box.y2 - box.y1 >= 12 && box.y2 - box.y1 <= size.height / 5 && !cache.has(element);
+  }))];
+  for (let i = 0; i < candidates.length; i += 8) {
+    const results = await Promise.allSettled(candidates.slice(i, i + 8)
+      .map(element => readStrokePoints(element, size, onUnavailable, cache)));
+    const failure = results.find(item => item.status === 'rejected');
+    if (failure) {
+      throw failure.reason;
+    }
+  }
   const rectangles = [];
   for (const element of elements) {
     let points;
@@ -255,7 +276,7 @@ export async function dateRectangles(elements, size, onUnavailable, pointsCache)
       const box = bounds(element);
       if (!box || box.x2 - box.x1 < 1.15 * (box.y2 - box.y1) ||
           box.y2 - box.y1 < 12 || box.y2 - box.y1 > size.height / 5) continue;
-      points = await readStrokePoints(element, size, onUnavailable, pointsCache);
+      points = await readStrokePoints(element, size, onUnavailable, cache);
     }
     if (!Array.isArray(points) || points.length < 4) continue;
     const box = bboxOfPoints(points);
@@ -285,7 +306,7 @@ export async function dateRectangles(elements, size, onUnavailable, pointsCache)
     }
   }
   const excluded = new Set(rectangles.map(rectangle => rectangle.element));
-  return rectangles.concat(await joinedDateRectangles(elements, size, excluded, onUnavailable, pointsCache));
+  return rectangles.concat(await joinedDateRectangles(elements, size, excluded, onUnavailable, cache));
 }
 
 function joinedRectangleChanges(rectangle) {
@@ -323,7 +344,7 @@ function joinedRectangleChanges(rectangle) {
 
 export async function straightenDateRectangles(rectangles, page, commApi, checkCurrent) {
   const changes = rectangles.flatMap(rectangle => rectangle.sides ? joinedRectangleChanges(rectangle) :
-    rectangle.element.type === 0 ? [{element: rectangle.element, box: rectangle.box}] : []);
+    needsRectangleStraightening(rectangle) ? [{element: rectangle.element, box: rectangle.box}] : []);
   if (!changes.length) return false;
   await replaceGeometries(changes.map(change => change.geometry ? change : ({
     ...change,
@@ -337,4 +358,18 @@ export async function straightenDateRectangles(rectangles, page, commApi, checkC
     },
   })), page, commApi, checkCurrent);
   return true;
+}
+
+function needsRectangleStraightening({element, box}) {
+  if (element.type === 0) return true;
+  if (element.type !== 700 || element.geometry?.type !== 'GEO_polygon') return false;
+  const points = element.geometry.points;
+  if (!Array.isArray(points) || (points.length !== 4 && points.length !== 5)) return true;
+  if (points.length === 5 && Math.hypot(points[0].x - points[4].x, points[0].y - points[4].y) > 1.1) return true;
+  const corners = [
+    {x: box.x1, y: box.y1}, {x: box.x2, y: box.y1},
+    {x: box.x2, y: box.y2}, {x: box.x1, y: box.y2},
+  ];
+  return !corners.every(corner => points.slice(0, 4).some(point =>
+    Math.hypot(point.x - corner.x, point.y - corner.y) <= 1.1));
 }

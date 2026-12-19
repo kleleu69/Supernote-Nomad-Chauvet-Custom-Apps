@@ -36,7 +36,7 @@ const features: {key: Feature; title: string; description: string}[] = [
   },
   {
     key: 'dates', title: 'Recent',
-    description: 'Draw a rectangle around a date. Choose its format here (DD/MM/YYYY by default). Browse up to 15 dates, newest first, with the preceding readable headline. Tap the headline or the date’s page icon.',
+    description: 'Draw a rectangle around a date. Choose its format here (DD/MM/YYYY by default). Browse up to 15 dates, newest first, with a readable headline from the same page when available. Tap the headline or the date’s page icon.',
   },
   {
     key: 'references', title: 'References',
@@ -154,7 +154,7 @@ function RecentDateRows({digest, onOpen, dateFormat}: {digest: Digest; onOpen: (
   const rowHeight = Math.max(40, Math.min(48, Math.floor(height * PixelRatio.get() / 15) * physicalPixel));
   return (
     <View style={styles.dateContent}>
-      <Text style={styles.hint} numberOfLines={1}>Boxed dates · newest first · preceding headline · {dateFormat}</Text>
+      <Text style={styles.hint} numberOfLines={1}>Boxed dates · newest first · page headline · {dateFormat}</Text>
       {!dates ? <Text style={styles.hint}>Refresh the index for boxed dates and headlines.</Text> : null}
       {dates?.length === 0 ? <Text style={styles.hint}>No boxed dates found.</Text> : null}
       <View style={styles.dateContent} onLayout={event => setHeight(event.nativeEvent.layout.height)}>

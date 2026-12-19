@@ -77,8 +77,8 @@ export function taskSquareGeometry(box, size) {
 function tickPoints(element, points) {
   if (element.type === 0) return points;
   if (element.geometry?.type === 'GEO_polygon' && points?.length === 5 &&
-      Math.hypot(points[0].x - points[4].x, points[0].y - points[4].y) < 0.25 &&
-      Math.hypot(points[1].x - points[3].x, points[1].y - points[3].y) < 0.25) return points.slice(0, 3);
+      Math.hypot(points[0].x - points[4].x, points[0].y - points[4].y) <= 1.5 &&
+      Math.hypot(points[1].x - points[3].x, points[1].y - points[3].y) <= 1.5) return points.slice(0, 3);
   return [];
 }
 
@@ -148,7 +148,6 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
   const squares = [];
   for (const entry of entries) {
     if (used.has(entry.element) || !isBoxSized(entry.box)) continue;
-    if (entry.element.type === 700 ? !isSquareGeometry(entry.element.geometry) : !isSquarePath(await points(entry), 0.28)) continue;
     const cy = (entry.box.y1 + entry.box.y2) / 2;
     const inline = writing.filter(other => other.element !== entry.element && !used.has(other.element) &&
       other.element.layerNum === entry.element.layerNum && other.box.y1 <= cy && other.box.y2 >= cy);
@@ -156,6 +155,7 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
     // A separated, end-of-line outline is a checkbox; a square-looking letter is not.
     if (!left.length || entry.box.x1 - Math.max(...left.map(other => other.box.x2)) < 20 ||
         inline.some(other => other.box.x1 >= entry.box.x2 && other.box.x1 - entry.box.x2 < 100)) continue;
+    if (entry.element.type === 700 ? !isSquareGeometry(entry.element.geometry) : !isSquarePath(await points(entry), 0.28)) continue;
     const target = taskSquareGeometry(entry.box, size);
     const checks = [];
     for (const other of entries) {
@@ -168,8 +168,8 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
     }
     squares.push({element: entry.element, originalBox: entry.box, box: target.box, checked: checks.length > 0,
       changes: [
-        ...(different(entry.element, target.outline) ? [{element: entry.element, geometry: target.outline}] : []),
-        ...checks.flatMap(element => different(element, target.tick) ? [{element, geometry: target.tick}] : []),
+        ...(different(entry.element, target.outline, 1.5) ? [{element: entry.element, geometry: target.outline}] : []),
+        ...checks.flatMap(element => different(element, target.tick, 1.5) ? [{element, geometry: target.tick}] : []),
       ]});
   }
   return {hashes, squares};

@@ -6,8 +6,8 @@
     "iconPath":  "assets/icon.png",
     "desc":  "Tasks, compact references, boxed dates and fast saved-OCR summaries with optional native Digests and page links.",
     "author":  "kleleu69",
-    "versionName":  "1.4.7",
-    "versionCode":  "50",
+    "versionName":  "1.4.20",
+    "versionCode":  "63",
     "uses-permissions":  [
                              "plugin.permission.FILE:READ",
                              "plugin.permission.FILE:WRITE"

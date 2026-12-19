@@ -60,13 +60,18 @@ export async function readStrokePoints(element, size, onUnavailable = message =>
   const count = await accessor.size();
   if (!Number.isSafeInteger(count) || count < 0) {
     onUnavailable(`stroke ${element.numInPage}: sample points unavailable (count ${count})`);
+    cache?.set(element, []);
     return [];
   }
-  if (count === 0) return [];
+  if (count === 0) {
+    cache?.set(element, []);
+    return [];
+  }
   const raw = await accessor.getRange(0, count);
   if (!Array.isArray(raw) || raw.length !== count ||
       !raw.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y))) {
     onUnavailable(`stroke ${element.numInPage}: incomplete sample points (expected ${count}, received ${Array.isArray(raw) ? raw.length : typeof raw})`);
+    cache?.set(element, []);
     return [];
   }
   const points = raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
