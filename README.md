@@ -52,7 +52,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.6** runs only while the Notes editor is in the foreground.
+ProducteeV **1.4.7** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -76,7 +76,7 @@ Out-of-range pages are never retained after pages are deleted.
 The renewed detection rules require a one-time rebuild of older checkpoints;
 task data is not reset. Native Digest exports use the whole
 note's saved OCR, not partial detection text. Refresh work is event-driven and ordered:
-Tasks synchronize first; each page processes tracked squares, Recent dates,
+Tasks synchronize first; each page processes tracked squares, Recent,
 then References; Summary gathers saved Supernote OCR after the first completed
 checkpoint, without waiting for the remaining pages. Features refresh
 without selecting their tabs. Leaving Notes still cancels SDK work.
@@ -91,9 +91,9 @@ incomplete-page warnings, rather than aborting the entire note. Later pages are
 still indexed. Completed indexes with warnings are cached too; use **Refresh
 index** to retry recognition or detection for an unchanged note.
 
-The right-hand sidebar keeps Tasks, Recent dates, References and Summary
+The right-hand sidebar keeps Tasks, Recent, References and Summary
 available from every feature. Task actions and source-page links sit on the
-right as borderless inline icons, with thin black dividers and no animations or ripples.
+right in larger thin circles, with thin black dividers and no animations or ripples.
 The main menu explains each feature without displaying a version number.
 Source links use Supernote Notes' native folded-page icon. The task-opening
 control uses the installed To-Do application's icon; the plain check mark still
@@ -179,19 +179,20 @@ is cleared. Refresh older indexes to use the new detection rules.
 If Supernote cannot recognize a reference label, boxed date, or title, indexing
 continues and the panel shows an incomplete count; select **Show incomplete
 pages** for details.
-Recent dates indexes dates enclosed in closed single-stroke rectangles or
-snapped rectangular polygons. The border is excluded from OCR. When the box
-contains only a valid date, its handwritten border is replaced with a thin,
-black, native rectangle; the date handwriting is not changed. Other boxes and
+Recent indexes dates enclosed in approximately closed single-stroke rectangles,
+recognizable separated border strokes, or snapped rectangular geometry. The
+border is excluded from OCR. When the box contains only a valid date, supported
+borders are straightened into thin, black native geometry on their original
+layer; the date handwriting is not changed. Recognition is conservative and
+may miss incomplete or ambiguous borders. Other boxes and
 ambiguous OCR numbers are left untouched. Indexing now makes these targeted
 shape edits to the current note, saving them before reading the next page.
-Each date is paired with the closest readable Supernote headline on its page
-(any title style), including a headline beside or below the date. If the page
-has no readable headline, the nearest page with a readable headline is used,
-preferring the preceding page on a tie.
+Each date is paired with the last readable Supernote headline before it in
+note order (any title style), including earlier pages. Later headlines are never used.
 Tap a headline to open its page; the separate page icon opens the boxed date's page.
-Up to 15 newest dates fit on one screen with single-line, ellipsized headlines
-and source-page icons. Unboxed dates and separate OCR suggestion rows are no
+Up to 15 newest dates have single-line, ellipsized headlines and source-page
+icons; the list scrolls when the available height cannot fit the buttons.
+Unboxed dates and separate OCR suggestion rows are no
 longer displayed. Existing correction data is preserved for compatibility.
 Dates must include a year. Main menu's **Date format** defaults to **DD/MM/YYYY**
 (DD/MM/AAAA) and offers **MM/DD/YYYY**, **YYYY-MM-DD**, **DD.MM.YYYY** and **DD-MM-YYYY**.

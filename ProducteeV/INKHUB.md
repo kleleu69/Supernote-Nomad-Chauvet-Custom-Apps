@@ -1,4 +1,4 @@
-# ProducteeV 1.4.6 - InkHub submission
+# ProducteeV 1.4.7 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.6
-- **Build:** 39, Release
+- **Version:** 1.4.7
+- **Build:** 50, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.6.snplg`
+- **Plugin package:** `ProducteeV-1.4.7.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -33,11 +33,13 @@ ProducteeV brings four practical views to your Supernote Nomad:
 - **References:** Follow reference text with `#`, such as `Project specification #`.
   Numbered markers such as `Project specification #007` also work. Recognized
   handwritten hash marks become neat native geometry.
-- **Recent dates:** Enclose a date including its year in a rectangle. ProducteeV
-  straightens recognized date borders and pairs dates with the closest readable
-  Supernote headline on the page, falling back to the nearest titled page. Tap a headline
+- **Recent:** Enclose a date including its year in a rectangle. ProducteeV
+  recognizes supported single- and multi-stroke borders and snapped lines,
+  straightens them only when the contents are an exact date, and pairs dates with the last
+  readable Supernote headline before the date in note order. Tap a headline
   to open its source. Main menu offers common date formats, defaulting to
-  DD/MM/YYYY (DD/MM/AAAA). Up to 15 newest dates fit on one screen.
+  DD/MM/YYYY (DD/MM/AAAA). The newest 15 dates are shown; the list scrolls
+  when the available height is too small for the buttons.
 - **Summary and native Digest:** An offline English/French summarizer condenses
   body material across the whole note into a back-cover-style synopsis of about 10–15 lines,
   excluding recognized headlines, tasks and references. It reads OCR already
@@ -47,21 +49,30 @@ ProducteeV brings four practical views to your Supernote Nomad:
   native entries. **Create digest** works in either mode: it creates or updates
   the note's managed entry and opens the native Digest app.
 
-Inline page icons in Tasks, Recent dates and References return to their source pages. A square
+Inline page icons in Tasks, Recent and References return to their source pages. A square
 shortcut at the bottom right folds and unfolds the panel. The gear immediately
 to its left appears only while the panel is displayed in Notes and opens
 Main menu, which contains the Floating icon option. The shortcut is 20% smaller.
-ProducteeV opens on Tasks. Navigation follows Tasks, Recent dates, References,
+ProducteeV opens on Tasks. Navigation follows Tasks, Recent, References,
 Summary. Features refresh in that order without opening their tabs.
 Unchanged notes reuse their saved index and interrupted scans resume.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
 
+### What's new in 1.4.7
+
+- Detects supported separated and loosely open date borders as well as snapped
+  lines, and straightens only borders containing an exactly recognized date.
+- Better small handwritten hash and task-square detection. Detection proceeds
+  in Tasks, Recent, References order before each completed page is published.
+- Recent uses the preceding headline and larger circular page buttons. It
+  scrolls on shorter screens instead of clipping the buttons.
+- Rebuilds older detection caches once while retaining tasks and preferences.
+
 ### What's new in 1.4.6
 
 - Persistent common date-format choices, defaulting to day/month/year.
-- Calendar-value sorting and nearest readable headline links, including
-  same-page headlines beside or below a date.
+- Calendar-value sorting and links to the preceding readable headline.
 - Typed headline support and bare-hash references retained despite ordinary text
   to their right; multiple markers do not reuse earlier labels.
 - Partial refresh retains explicitly labelled cached entries from unscanned pages.
@@ -150,9 +161,12 @@ editor. Every feature, including task totals, follows the active note.
   does not force both recognition languages simultaneously.
 - OCR can be wrong. The first index of a large note can take time.
   Notes are indexed when used, not bulk-processed across the library.
-- Recognized symbol/date borders are replaced in the original note. Keep
+- Recognized symbol/date borders are replaced in the original note. Detection is
+  conservative and may miss ambiguous or incomplete outlines. Keep
   backups and review detections. Indexing tidies existing untracked task boxes
   without retroactively creating To-Do items.
+- Multi-stroke date-border rectification has been checked by local replay, but
+  has not yet been verified on handwritten notes on the device.
 - The native Digest source label identifies the note but is not a clickable
   backlink. Use ProducteeV's page icons to open source pages.
 - Native Digest integration depends on the installed provider. Failures and
@@ -195,7 +209,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.6.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-1.4.7.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

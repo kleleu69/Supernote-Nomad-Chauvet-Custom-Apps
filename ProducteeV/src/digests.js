@@ -493,7 +493,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
     warnings: Array.from(issues, ([page, parts]) => ({page, parts: [...parts]})),
   });
   const saveCheckpoint = async () => {
-    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, detectionVersion: 2, totalPages: count, ...state()});
+    if (onCheckpoint) await onCheckpoint({checkpointVersion: 1, indexVersion: 4, detectionVersion: 4, totalPages: count, ...state()});
   };
   await saveCheckpoint();
   if (onProgress) onProgress(pages.length, count);
@@ -548,10 +548,11 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         return text;
       };
       const pointsCache = new Map();
-      const rectangles = size ? await dateRectangles(elements, size, message => warn(`date borders: ${message}`), pointsCache) : [];
       const protectedNums = new Set(titles.flatMap(title => title?.controlTrailNums || []));
+      const rectangles = size ? await dateRectangles(elements.filter(element => !protectedNums.has(element?.numInPage)),
+        size, message => warn(`date borders: ${message}`), pointsCache) : [];
       const symbols = size ? await pageSymbols(elements, size, protectedNums, message => warn(`symbols: ${message}`), pointsCache) : {hashes: [], squares: []};
-      const outlines = new Set(rectangles.map(rectangle => rectangle.element));
+      const outlines = new Set(rectangles.flatMap(rectangle => rectangle.elements || [rectangle.element]));
       const hashParts = new Set(symbols.hashes.flatMap(hash => hash.elements));
       const symbolParts = new Set([...hashParts, ...symbols.squares.flatMap(square =>
         [square.element, ...square.changes.map(change => change.element)])]);
@@ -578,7 +579,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         await flush();
         return parts.join(' ').trim();
       };
-      if ((symbols.hashes.length || symbols.squares.length) && onSymbols) await onSymbols(page, symbols);
+      if (symbols.squares.length && onSymbols) await onSymbols(page, {squares: symbols.squares, hashes: []});
       for (const title of titles.filter(item => item && item.style >= 1 && item.style <= 4)) {
         const nums = new Set(title.controlTrailNums || []);
         const titleStrokes = strokes.filter(stroke => nums.has(stroke.numInPage));
@@ -610,16 +611,20 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
       for (const rectangle of rectangles) {
         const {box} = rectangle;
         const inside = positioned.filter(item =>
-          item.box.x1 >= box.x1 && item.box.x2 <= box.x2 &&
-          item.box.y1 >= box.y1 && item.box.y2 <= box.y2);
+          item.box.x1 >= box.x1 - 5 && item.box.x2 <= box.x2 + 5 &&
+          item.box.y1 >= box.y1 - 5 && item.box.y2 <= box.y2 + 5);
         const dateText = await readEntries(inside, 'boxed dates');
         if (dateText) {
           linesForDates.push({page, x: (box.x1 + box.x2) / 2, y: box.y1, text: dateText, boxed: true});
-          if (dateFromLine(dateText, true, dateFormat) && rectangle.element.type === 0 &&
-              !rectangle.element.title && !rectangle.element.link) datesToStraighten.push(rectangle);
+          if (dateFromLine(dateText, true, dateFormat) &&
+              (rectangle.sides || rectangle.element.type === 0) &&
+              (rectangle.elements || [rectangle.element]).every(element => !protectedNums.has(element.numInPage))) {
+            datesToStraighten.push(rectangle);
+          }
         }
       }
       if (datesToStraighten.length && onDateRectangles) await onDateRectangles(page, datesToStraighten);
+      const confirmedHashes = [];
       for (const hash of symbols.hashes) {
         const inline = positioned.filter(item => {
           return item.box.y2 >= hash.box.y1 - 15 && item.box.y1 <= hash.box.y2 + 15;
@@ -636,7 +641,9 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
         const number = /^(\d{1,20})(?![\d\w])/.exec(recognizedRight);
         const suffix = number?.[1] || '';
         referenceLines.push({page, text: `${label} #${suffix}`});
+        confirmedHashes.push(hash);
       }
+      if (confirmedHashes.length && onSymbols) await onSymbols(page, {squares: [], hashes: confirmedHashes});
     } finally {
       for (const element of elements) {
         if (element?.uuid) commApi.recycleElement(element.uuid);
@@ -650,7 +657,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   return deriveDigest({
     updated: Date.now(),
     indexVersion: 4,
-    detectionVersion: 2,
+    detectionVersion: 4,
     summaryPages: [],
     ...state(),
   }, [], [], dateFormat);
@@ -701,14 +708,14 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
     validateCheckpoint(checkpoint);
     if (typeof checkpoint.revision !== 'string') throw new Error('Invalid checkpoint note revision.');
   }
-  let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 2 ? checkpoint : null;
+  let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 4 ? checkpoint : null;
   const checkCurrent = async () => {
     if (version !== activityVersion() || await currentPath() !== path ||
         revision !== await native.noteRevision(path) || version !== activityVersion()) {
       throw new Error('The note changed while indexing; try again');
     }
   };
-  const reusable = !force && previous?.indexVersion === 4 && previous.detectionVersion === 2 && previous.revision === revision &&
+  const reusable = !force && previous?.indexVersion === 4 && previous.detectionVersion === 4 && previous.revision === revision &&
     Array.isArray(previous.pages);
   let geometryChanged = false;
   const updateCheckpointRevision = async () => {
@@ -721,8 +728,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
   };
   const digest = reusable ? deriveDigest(previous, previous.corrections || [], previous.dateCorrections || [], dateFormat) :
     await scanNote(path, fileApi, commApi, onProgress, () => version === activityVersion(), async (page, rectangles) => {
-      await straightenDateRectangles(rectangles, page, commApi, checkCurrent);
-      geometryChanged = true;
+      if (await straightenDateRectangles(rectangles, page, commApi, checkCurrent)) geometryChanged = true;
     }, async (page, symbols) => {
       const changes = [...symbols.hashes, ...symbols.squares].flatMap(symbol => symbol.changes);
       if (changes.length) {

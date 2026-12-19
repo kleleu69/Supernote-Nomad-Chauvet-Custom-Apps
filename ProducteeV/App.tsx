@@ -35,8 +35,8 @@ const features: {key: Feature; title: string; description: string}[] = [
     description: 'Draw a small square to the right of handwriting to create a To-Do due in seven days. Indexing tidies empty and ticked boxes into matching 48-pixel squares. Tick a tracked box to complete it. Use the page icon for its note, the To-Do app icon for To-Do, and ✓ to mark it done.',
   },
   {
-    key: 'dates', title: 'Recent dates',
-    description: 'Draw a rectangle around a date. Choose its format here (DD/MM/YYYY by default). Browse up to 15 dates, newest first, with the closest readable headline on the page, or on the nearest page with a headline. Tap the headline or the date’s page icon.',
+    key: 'dates', title: 'Recent',
+    description: 'Draw a rectangle around a date. Choose its format here (DD/MM/YYYY by default). Browse up to 15 dates, newest first, with the preceding readable headline. Tap the headline or the date’s page icon.',
   },
   {
     key: 'references', title: 'References',
@@ -90,7 +90,7 @@ function IconButton({icon, label, onPress, compact = false, nativeIcon}: {
   const uri = nativeIcon && icons?.[nativeIcon];
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
-      style={compact ? styles.compactPageLink : styles.iconAction}>
+      style={compact ? styles.compactPageLink : [styles.iconAction, label !== 'Main menu' && label !== 'Fold ProducteeV' && styles.rowIcon]}>
       {uri ? <Image source={{uri}} resizeMode="contain" accessible={false}
         style={compact ? styles.compactActionImage : styles.actionImage} /> : (
         <Text allowFontScaling={!compact} style={compact ? styles.compactPageText : styles.pageText}>
@@ -151,13 +151,15 @@ function RecentDateRows({digest, onOpen, dateFormat}: {digest: Digest; onOpen: (
   const [height, setHeight] = useState(0);
   const dates = digest.indexVersion !== undefined && digest.indexVersion >= 3 ? digest.recentDates?.slice()
     .sort((a, b) => b.date.localeCompare(a.date) || b.page - a.page).slice(0, 15) : undefined;
-  const rowHeight = Math.min(48, Math.floor(height * PixelRatio.get() / 15) * physicalPixel);
+  const rowHeight = Math.max(40, Math.min(48, Math.floor(height * PixelRatio.get() / 15) * physicalPixel));
   return (
     <View style={styles.dateContent}>
-      <Text style={styles.hint} numberOfLines={1}>Boxed dates · newest first · closest headline · {dateFormat}</Text>
+      <Text style={styles.hint} numberOfLines={1}>Boxed dates · newest first · preceding headline · {dateFormat}</Text>
       {!dates ? <Text style={styles.hint}>Refresh the index for boxed dates and headlines.</Text> : null}
       {dates?.length === 0 ? <Text style={styles.hint}>No boxed dates found.</Text> : null}
       <View style={styles.dateContent} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
+        <ScrollView testID="recent-date-list" nestedScrollEnabled
+          scrollEnabled={height > 0 && height < rowHeight * (dates?.length || 0)}>
         {rowHeight > 0 && dates?.map((item, i) => (
           <View key={`date-${item.page}-${i}`} testID={`recent-date-${i}`} style={[styles.dateRow, {height: rowHeight}]}>
             <Text style={styles.dateValue} numberOfLines={1}>{formatDate(item.date, dateFormat)}</Text>
@@ -171,6 +173,7 @@ function RecentDateRows({digest, onOpen, dateFormat}: {digest: Digest; onOpen: (
             <PageLink page={item.page} onPress={() => onOpen(item.page)} />
           </View>
         ))}
+        </ScrollView>
       </View>
     </View>
   );
@@ -498,7 +501,7 @@ export default function App(): React.JSX.Element {
           {view === 'home' ? (
             <View>
               <Text style={styles.rowTitle}>Main menu</Text>
-              <Text style={styles.hint}>Features refresh in order: Tasks, Recent dates, References, Summary. ProducteeV opens on Tasks.</Text>
+              <Text style={styles.hint}>Detection runs in order: Tasks, Recent, References. Summary follows. ProducteeV opens on Tasks.</Text>
               <Btn label={`Floating icon${floatingEnabled === null ? '' : floatingEnabled ? ': On' : ': Off'}`}
                 onPress={toggleFloating} />
               <Btn label={`Summary into digest: ${summaryIntoDigest === null ? 'Loading' : summaryIntoDigest ? 'ON' : 'OFF'}`}
@@ -625,7 +628,7 @@ export default function App(): React.JSX.Element {
         </ScrollView>
         <View style={styles.sidebar}>
           <Btn label="Tasks" onPress={() => selectView('tasks')} />
-          <Btn label="Recent dates" onPress={() => selectView('dates')} />
+          <Btn label="Recent" onPress={() => selectView('dates')} />
           <Btn label="References" onPress={() => selectView('references')} />
           <Btn label="Summary" onPress={() => selectView('summary')} />
           {floatingEnabled !== true ? <View style={styles.menuDock}>
@@ -664,6 +667,7 @@ const styles = StyleSheet.create({
   btn: {borderWidth: 1, borderColor: '#000', paddingHorizontal: 8, paddingVertical: 6, marginRight: 4, marginBottom: 4, backgroundColor: '#fff'},
   btnText: {fontSize: 16, color: '#000'},
   iconAction: {width: 32, minHeight: 32, justifyContent: 'center', alignItems: 'center', marginLeft: 4},
+  rowIcon: {width: 40, height: 40, minHeight: 40, borderWidth: 1, borderColor: '#000', borderRadius: 20},
   pageText: {fontSize: 21, color: '#000', includeFontPadding: false},
   actionImage: {width: 22, height: 22},
   compactActionImage: {width: 22, height: 22},

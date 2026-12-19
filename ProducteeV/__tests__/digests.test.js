@@ -23,6 +23,39 @@ test('references remain indexed after their handwritten hash has become native g
   expect(digest.referenceLines).toEqual([{page: 0, text: 'AA7892-5 #'}]);
 });
 
+test('detects task squares, dates and labeled hashes in order before publishing the page', async () => {
+  const task = taskSquareGeometry({x1: 600, y1: 100, x2: 648, y2: 148}, {width: 1404, height: 1872});
+  const text = (value, left, top, right, bottom) => ({type: 500, layerNum: 0,
+    textBox: {textContentFull: value, textRect: {left, top, right, bottom}}});
+  const borderPoints = [{x: 400, y: 200}, {x: 600, y: 200}, {x: 600, y: 240}, {x: 400, y: 240}, {x: 400, y: 210}];
+  const elements = [
+    text('Task', 100, 100, 500, 148), {type: 700, numInPage: 1, layerNum: 0, geometry: task.outline},
+    text('02/12/2026', 397, 203, 603, 237),
+    {type: 0, numInPage: 2, layerNum: 0, maxX: 1872, maxY: 1404,
+      recognizeResult: {up_left_point_x: 400, up_left_point_y: 200, down_right_point_x: 600, down_right_point_y: 240},
+      stroke: {points: {size: async () => borderPoints.length,
+        getRange: async () => borderPoints.map(p => ({x: p.y, y: 1404 - p.x}))}}},
+    text('Reference', 100, 400, 500, 480),
+    ...hashGeometry({x1: 600, y1: 400, x2: 680, y2: 480})
+      .map((geometry, i) => ({type: 700, numInPage: i + 3, layerNum: 0, geometry})),
+    ...hashGeometry({x1: 600, y1: 600, x2: 680, y2: 680})
+      .map((geometry, i) => ({type: 700, numInPage: i + 7, layerNum: 0, geometry})),
+  ];
+  const order = [];
+  const digest = await scanNote('/test.note', {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok(elements),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1404, height: 1872}),
+  }, {recycleElement: jest.fn()}, undefined, undefined,
+  async (_page, rectangles) => { expect(rectangles).toHaveLength(1); order.push('dates'); },
+  async (_page, symbols) => {
+    if (symbols.squares.length) order.push('tasks');
+    if (symbols.hashes.length) { expect(symbols.hashes).toHaveLength(1); order.push('references'); }
+  }, undefined, {onCheckpoint: async snapshot => { if (snapshot.pages.length) order.push('published'); }});
+  expect(order).toEqual(['tasks', 'dates', 'references', 'published']);
+  expect(digest.recentDates[0].date).toBe('2026-12-02');
+  expect(digest.references.map(reference => reference.value)).toEqual(['Reference']);
+});
+
 test('already rendered ticked squares still reconcile task completion on a fresh scan', async () => {
   const target = taskSquareGeometry({x1: 600, y1: 400, x2: 648, y2: 448}, {width: 1404, height: 1872});
   const elements = [
@@ -828,7 +861,55 @@ test('isolates dates inside a rectangle without adding neighboring body text to 
   expect(commApi.recognizeElements).not.toHaveBeenCalled();
 });
 
-test('boxed dates prefer a same-page headline even below the date and retain its source page', async () => {
+test.each([
+  ['07/12/2026', true],
+  ['not a date', false],
+])('only straightens a multi-part border after an exact date is recognized: %s', async (value, confirmed) => {
+  const line = (num, a, b) => ({type: 700, numInPage: num, layerNum: 0,
+    geometry: {type: 'straightLine', points: [a, b]}});
+  const elements = [
+    {type: 500, layerNum: 0, textBox: {textContentFull: value,
+      textRect: {left: 120, top: 110, right: 380, bottom: 150}}},
+    line(1, {x: 100, y: 100}, {x: 400, y: 100}),
+    line(2, {x: 400, y: 100}, {x: 400, y: 160}),
+    line(3, {x: 100, y: 160}, {x: 400, y: 160}),
+    line(4, {x: 100, y: 100}, {x: 100, y: 160}),
+  ];
+  const fileApi = {
+    getNoteTotalPageNum: async () => ok(1), getElements: async () => ok(elements),
+    getTitles: async () => ok([]), getPageSize: async () => ok({width: 1000, height: 1000}),
+  };
+  const straighten = jest.fn();
+  const digest = await scanNote('/test.note', fileApi, {recycleElement: jest.fn()},
+    undefined, undefined, straighten);
+  expect(straighten).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+  if (confirmed) {
+    expect(straighten.mock.calls[0][1][0].elements).toHaveLength(4);
+    expect(digest.recentDates).toMatchObject([{date: '2026-12-07'}]);
+  } else {
+    expect(digest.recentDates).toEqual([]);
+  }
+});
+
+test('does not save the note again when a multi-part date border is already straight', async () => {
+  const {fileApi, commApi, noteApi, native} = currentNoteFixture();
+  const line = (num, a, b) => ({type: 700, numInPage: num, layerNum: 0,
+    geometry: {type: 'straightLine', penColor: 0, penType: 10, penWidth: 100, points: [a, b]}});
+  fileApi.getPageSize.mockResolvedValue(ok({width: 1000, height: 1000}));
+  fileApi.getElements.mockResolvedValue(ok([
+    {type: 500, layerNum: 0, textBox: {textContentFull: '07/12/2026',
+      textRect: {left: 120, top: 110, right: 380, bottom: 150}}},
+    line(1, {x: 100, y: 100}, {x: 400, y: 100}),
+    line(2, {x: 400, y: 100}, {x: 400, y: 160}),
+    line(3, {x: 400, y: 160}, {x: 100, y: 160}),
+    line(4, {x: 100, y: 160}, {x: 100, y: 100}),
+  ]));
+  commApi.recycleElement = jest.fn();
+  await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 1);
+  expect(noteApi.saveCurrentNote).toHaveBeenCalledTimes(1);
+});
+
+test('boxed dates link to the latest earlier headline, never one below the date', async () => {
   const shape = {type: 700, geometry: {type: 'GEO_polygon', points: [
     {x: 400, y: 100}, {x: 700, y: 100}, {x: 700, y: 150}, {x: 400, y: 150},
   ]}};
@@ -847,8 +928,8 @@ test('boxed dates prefer a same-page headline even below the date and retain its
   const commApi = {recognizeElements: async ([stroke]) => ok(stroke.uuid), recycleElement: jest.fn()};
   const digest = await scanNote('/test.note', fileApi, commApi);
   expect(digest.recentDates).toEqual([
-    {page: 3, date: '2026-12-06', text: '', title: 'title-3', titlePage: 3},
-    {page: 2, date: '2026-12-05', text: '', title: 'title-2', titlePage: 2},
+    {page: 3, date: '2026-12-06', text: '', title: 'title-2', titlePage: 2},
+    {page: 2, date: '2026-12-05', text: '', title: 'title-0', titlePage: 0},
   ]);
 });
 

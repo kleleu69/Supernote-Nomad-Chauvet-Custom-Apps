@@ -221,7 +221,7 @@ test('right-side navigation stays available and reference links open the origina
   expect(pageLink.findByType('Image').props.source.uri).toBe('data:image/png;base64,page-icon');
   await act(async () => pageLink.props.onPress());
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 2);
-  await press('Recent dates');
+  await press('Recent');
   await press('Tasks');
   expect(renderer.root.findAllByType('Text').some(item => item.props.children === 'Review OCR')).toBe(false);
 });
@@ -343,7 +343,7 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
     },
   });
   await mount();
-  await press('Recent dates');
+  await press('Recent');
   const viewport = renderer.root.findAllByType('View').find(item => item.props.onLayout);
   await act(async () => viewport.props.onLayout({nativeEvent: {layout: {height: 610}}}));
   const rows = renderer.root.findAllByType('View').filter(item => item.props.testID?.startsWith('recent-date-'));
@@ -354,8 +354,14 @@ test('fifteen recent dates fit the measured screen with one-line preceding headl
   for (const row of rows) {
     expect(row.findAllByType('Text')[1].props.numberOfLines).toBe(1);
   }
-  expect(renderer.root.findByType('ScrollView').props.scrollEnabled).toBe(false);
+  expect(renderer.root.findByProps({testID: 'recent-date-list'}).props.scrollEnabled).toBe(false);
   const link = renderer.root.findByProps({accessibilityLabel: 'Open page 20'});
+  expect(link.props.style[1]).toMatchObject({width: 40, height: 40, borderWidth: 1, borderRadius: 20});
+  await act(async () => viewport.props.onLayout({nativeEvent: {layout: {height: 400}}}));
+  expect(renderer.root.findByProps({testID: 'recent-date-list'}).props.scrollEnabled).toBe(true);
+  const compactRows = renderer.root.findAllByType('View').filter(item => item.props.testID?.startsWith('recent-date-') &&
+    item.props.testID !== 'recent-date-list');
+  expect(compactRows.every(row => row.props.style[1].height >= 40)).toBe(true);
   expect(link.findByType('Image').props.source.uri).toBe('data:image/png;base64,page-icon');
   await act(async () => link.props.onPress());
   expect(openNotePage).toHaveBeenCalledWith('/note.note', 19);
@@ -371,10 +377,10 @@ test('Tasks opens first regardless of the previous feature, with ordered navigat
   expect(loadLastFeature).not.toHaveBeenCalled();
   expect(renderer.root.findAllByProps({accessibilityLabel: 'Open page 3'})).toHaveLength(0);
   const labels = renderer.root.findAllByType('Text').map(item => item.props.children);
-  expect(labels.filter(label => ['Tasks', 'Recent dates', 'References', 'Summary'].includes(label)))
-    .toEqual(['Tasks', 'Recent dates', 'References', 'Summary']);
+  expect(labels.filter(label => ['Tasks', 'Recent', 'References', 'Summary'].includes(label)))
+    .toEqual(['Tasks', 'Recent', 'References', 'Summary']);
   expect(renderer.root.findAllByType('Text').some(item => String(item.props.children).startsWith('Floating icon:'))).toBe(false);
-  await press('Recent dates');
+  await press('Recent');
   expect(saveLastFeature).toHaveBeenLastCalledWith('dates');
   await press('Main menu');
   expect(saveLastFeature).toHaveBeenLastCalledWith('home');

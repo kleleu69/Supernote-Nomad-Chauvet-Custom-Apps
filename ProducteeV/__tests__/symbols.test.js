@@ -50,6 +50,16 @@ test('four crossing strokes become a clean hash and remain detectable without fu
   expect(second.hashes[0].changes).toEqual([]);
 });
 
+test('detects a small handwritten hash whose lines cross near their ends', async () => {
+  const elements = [
+    ink(1, path([[504, 400], [504, 420]])),
+    ink(2, path([[516, 400], [516, 420]])),
+    ink(3, path([[503, 404], [523, 404]])),
+    ink(4, path([[503, 416], [523, 416]])),
+  ];
+  expect((await pageSymbols(elements, size)).hashes).toHaveLength(1);
+});
+
 test.each([-1, 4])('unreadable stroke points (%s) preserve the ink and do not prevent other symbol detections', async count => {
   const broken = ink(175, path([[700, 700], [740, 700], [740, 740], [700, 740], [700, 700]]));
   broken.stroke.points.size = async () => count;
@@ -110,6 +120,12 @@ test('square-looking letters inside words and unlabeled outlines remain untouche
   expect((await pageSymbols([label(490, 520), letter], size)).squares).toEqual([]);
   expect((await pageSymbols([label(400, 520), letter,
     ink(11, path([[550, 500], [560, 530]]))], size)).squares).toEqual([]);
+});
+
+test('accepts a separated task box with a small but visible gap after the label', async () => {
+  const box = ink(10, path([[500, 500], [540, 500], [540, 535], [500, 535], [500, 500]]));
+  expect((await pageSymbols([label(478, 520), box], size)).squares).toHaveLength(1);
+  expect((await pageSymbols([label(481, 520), box], size)).squares).toEqual([]);
 });
 
 test('ticked geometry retraces only the two checkmark arms, never a triangle', () => {

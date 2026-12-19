@@ -23,7 +23,7 @@ function intersects(a, b) {
   const y = b[0].y - a[0].y;
   const t = (x * ey - y * ex) / determinant;
   const u = (x * dy - y * dx) / determinant;
-  return t > 0.08 && t < 0.92 && u > 0.08 && u < 0.92;
+  return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98;
 }
 
 function straight(points) {
@@ -31,7 +31,7 @@ function straight(points) {
   const a = points[0];
   const b = points[points.length - 1];
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  if (length < 18 || length > 190) return null;
+  if (length < 12 || length > 190) return null;
   return points.every(p => Math.abs((b.x - a.x) * (p.y - a.y) -
     (b.y - a.y) * (p.x - a.x)) <= Math.max(4, length * 0.14) * length) ? [a, b] : null;
 }
@@ -102,11 +102,11 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
   };
   const horizontals = entries.filter(({element, box}) =>
     (element.type === 0 || element.geometry.type === 'straightLine') &&
-    box.x2 - box.x1 >= 18 && box.x2 - box.x1 <= 190 &&
+    box.x2 - box.x1 >= 12 && box.x2 - box.x1 <= 190 &&
     box.x2 - box.x1 >= 1.8 * (box.y2 - box.y1));
   const verticals = entries.filter(({element, box}) =>
     (element.type === 0 || element.geometry.type === 'straightLine') &&
-    box.y2 - box.y1 >= 18 && box.y2 - box.y1 <= 190 &&
+    box.y2 - box.y1 >= 12 && box.y2 - box.y1 <= 190 &&
     box.y2 - box.y1 >= 1.8 * (box.x2 - box.x1));
   const hashes = [];
   const used = new Set();
@@ -117,7 +117,7 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
       const bottom = horizontals[j];
       if (used.has(bottom.element) || top.element.layerNum !== bottom.element.layerNum) continue;
       const gap = Math.abs((top.box.y1 + top.box.y2 - bottom.box.y1 - bottom.box.y2) / 2);
-      if (gap < 8 || gap > 100) continue;
+      if (gap < 4 || gap > 100) continue;
       const candidates = verticals.filter(v => !used.has(v.element) &&
         v.element.layerNum === top.element.layerNum &&
         [top, bottom].every(h => v.box.x2 > h.box.x1 && v.box.x1 < h.box.x2 &&
@@ -154,7 +154,7 @@ export async function pageSymbols(elements, size, protectedNums = new Set(), onU
       other.element.layerNum === entry.element.layerNum && other.box.y1 <= cy && other.box.y2 >= cy);
     const left = inline.filter(other => other.box.x2 < entry.box.x1);
     // A separated, end-of-line outline is a checkbox; a square-looking letter is not.
-    if (!left.length || entry.box.x1 - Math.max(...left.map(other => other.box.x2)) < 24 ||
+    if (!left.length || entry.box.x1 - Math.max(...left.map(other => other.box.x2)) < 20 ||
         inline.some(other => other.box.x1 >= entry.box.x2 && other.box.x1 - entry.box.x2 < 100)) continue;
     const target = taskSquareGeometry(entry.box, size);
     const checks = [];

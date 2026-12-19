@@ -46,7 +46,7 @@ test('groups positioned elements throughout the page, including dates below the 
   expect(lines[0].entries.map(entry => entry.element.id)).toEqual(['a', 'b']);
 });
 
-test('returns fifteen most recent dates with left text, nearest headline and page', () => {
+test('returns fifteen most recent dates with left text, preceding headline and page', () => {
   const lines = Array.from({length: 19}, (_, page) => ({
     page, y: 30, text: `Meeting ${String(page + 1).padStart(2, '0')}/12/2026`,
   }));
@@ -58,7 +58,7 @@ test('returns fifteen most recent dates with left text, nearest headline and pag
   const result = recentDates(lines, titles);
   expect(result).toHaveLength(15);
   expect(result[0]).toEqual({page: 18, date: '2026-12-19', text: 'Meeting', title: 'Below the date', titlePage: 8});
-  expect(result[14].title).toBe('Second');
+  expect(result[14].title).toBe('First');
 });
 
 test('day-first dates sort by year/month/day, not their displayed day or month', () => {
@@ -72,30 +72,43 @@ test('day-first dates sort by year/month/day, not their displayed day or month',
   expect(dateFromLine('2026-12-02', true, 'MM/DD/YYYY').date).toBe('2026-12-02');
 });
 
-test('a date links to its closest readable headline, including one beside or below it', () => {
+test('a date links to the last readable headline before it, not one below it', () => {
   const result = recentDates([{page: 2, x: 600, y: 500, text: '02/12/2026'}], [
     {page: 1, y: 900, text: 'Previous page'},
     {page: 2, x: 600, y: 20, text: 'Far above'},
     {page: 2, x: 580, y: 510, text: 'Closest'},
     {page: 2, x: 600, y: 500, text: ''},
   ]);
-  expect(result[0]).toMatchObject({title: 'Closest', titlePage: 2});
+  expect(result[0]).toMatchObject({title: 'Far above', titlePage: 2});
 });
 
-test('a page with no headline uses the nearest page, preferring the preceding page on a tie', () => {
+test('a page with no earlier headline uses the last preceding page, never a later page', () => {
   const titles = [{page: 0, y: 900, text: 'Distant'}, {page: 4, y: 10, text: 'Next'},
     {page: 2, y: 900, text: 'Previous'}];
   expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles)[0])
     .toMatchObject({title: 'Previous', titlePage: 2});
   expect(recentDates([{page: 3, y: 10, text: '02/12/2026'}], titles.filter(title => title.page !== 2))[0])
-    .toMatchObject({title: 'Next', titlePage: 4});
+    .toMatchObject({title: 'Distant', titlePage: 0});
+  expect(recentDates([{page: 0, y: 1, text: '02/12/2026'}], titles)[0].title).toBe('');
 });
 
-test('closest headline uses its full text bounds, not just its top-left corner', () => {
+test('a headline beside the date may precede it when its top is above the date', () => {
   expect(recentDates([{page: 0, x: 820, y: 500, text: '02/12/2026'}], [
     {page: 0, x: 100, y: 480, width: 700, height: 40, text: 'Beside the date'},
     {page: 0, x: 800, y: 550, width: 100, height: 20, text: 'Further below'},
   ])[0].title).toBe('Beside the date');
+  expect(recentDates([{page: 0, x: 200, y: 500, text: '02/12/2026'}], [
+    {page: 0, x: 20, y: 100, text: 'Earlier'},
+    {page: 0, x: 500, y: 480, height: 40, text: 'To the right'},
+  ])[0].title).toBe('Earlier');
+});
+
+test('recognizes a short, loosely closed handwritten rectangle but not an ellipse', async () => {
+  const poly = points => ({type: 700, geometry: {type: 'GEO_polygon', points: points.map(([x, y]) => ({x, y}))}});
+  const rough = poly([[100, 100], [160, 101], [162, 140], [101, 142], [100, 112]]);
+  const oval = poly([[100, 120], [104, 108], [130, 100], [156, 108], [160, 120],
+    [156, 132], [130, 140], [104, 132], [100, 120]]);
+  expect((await dateRectangles([rough, oval], {width: 1000, height: 1000})).map(item => item.element)).toEqual([rough]);
 });
 
 test('prefers isolated boxed dates and does not index text to the right of dates', () => {
@@ -141,6 +154,66 @@ test('recognizes a closed handwritten date rectangle in native pen coordinates',
   };
   expect(await dateRectangles([stroke], {width: 1000, height: 1000}))
     .toEqual([{element: stroke, box: {x1: 400, x2: 600, y1: 500, y2: 540}}]);
+});
+
+function borderStroke(num, vertices, layerNum = 0) {
+  const points = vertices.map(([x, y]) => ({x, y}));
+  const xs = points.map(point => point.x);
+  const ys = points.map(point => point.y);
+  return {type: 0, numInPage: num, layerNum, maxX: 1000, maxY: 1000,
+    recognizeResult: {up_left_point_x: Math.min(...xs), up_left_point_y: Math.min(...ys),
+      down_right_point_x: Math.max(...xs), down_right_point_y: Math.max(...ys)},
+    stroke: {points: {size: async () => points.length,
+      getRange: async () => points.map(point => ({x: point.y, y: 1000 - point.x}))}}};
+}
+
+test('joins separated lines and an open three-sided stroke without joining adjacent boxes', async () => {
+  const elements = [
+    borderStroke(1, [[100, 100], [400, 100]]), borderStroke(2, [[400, 100], [400, 160]]),
+    borderStroke(3, [[100, 160], [400, 160]]), borderStroke(4, [[100, 100], [100, 160]]),
+    borderStroke(5, [[100, 200], [400, 200]]),
+    borderStroke(6, [[100, 204], [100, 260], [400, 260], [400, 220]]),
+    borderStroke(7, [[100, 300], [400, 300]]), borderStroke(8, [[400, 300], [400, 360]]),
+    borderStroke(9, [[100, 360], [400, 360]]), borderStroke(10, [[100, 300], [100, 360]]),
+  ];
+  const rectangles = await dateRectangles(elements, {width: 1000, height: 1000});
+  expect(rectangles.map(item => item.elements.map(element => element.numInPage).sort((a, b) => a - b)))
+    .toEqual([[1, 2, 3, 4], [5, 6], [7, 8, 9, 10]]);
+
+  const changes = [];
+  const api = {
+    createElement: async () => ({success: true, result: {type: 700, uuid: 'shape'}}),
+    modifyPageElements: async shapes => {
+      for (const shape of shapes) {
+        const element = elements.find(item => item.numInPage === shape.numInPage);
+        element.type = 700;
+        element.geometry = shape.geometry;
+        changes.push(shape.numInPage);
+      }
+      return {success: true, result: shapes.map(shape => shape.numInPage)};
+    },
+    recycleElement: jest.fn(),
+  };
+  expect(await straightenDateRectangles(rectangles, 0, api, async () => {})).toBe(true);
+  expect(changes.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const normalized = await dateRectangles(elements, {width: 1000, height: 1000});
+  expect(normalized.map(item => item.elements.map(element => element.numInPage).sort((a, b) => a - b)))
+    .toEqual([[1, 2, 3, 4], [5, 6], [7, 8, 9, 10]]);
+  expect(await straightenDateRectangles(normalized, 0, api, async () => {})).toBe(false);
+  expect(changes).toHaveLength(10);
+});
+
+test('does not join a missing, linked, or different-layer border', async () => {
+  const lines = [
+    borderStroke(1, [[100, 100], [400, 100]]), borderStroke(2, [[400, 100], [400, 160]]),
+    borderStroke(3, [[100, 160], [400, 160]]), borderStroke(4, [[100, 100], [100, 160]]),
+  ];
+  expect(await dateRectangles(lines.slice(0, 3), {width: 1000, height: 1000})).toEqual([]);
+  lines[3].layerNum = 1;
+  expect(await dateRectangles(lines, {width: 1000, height: 1000})).toEqual([]);
+  lines[3].layerNum = 0;
+  lines[3].link = {id: 'preserve'};
+  expect(await dateRectangles(lines, {width: 1000, height: 1000})).toEqual([]);
 });
 
 function straighteningFixture() {
