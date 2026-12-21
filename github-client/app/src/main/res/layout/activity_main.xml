@@ -32,13 +32,11 @@
                 android:textColor="@color/black"
                 android:textSize="18sp"
                 android:textStyle="bold" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/workspace_subtitle"
-                android:textColor="@color/black"
-                android:textSize="12sp" />
         </LinearLayout>
+        <Button
+            android:id="@+id/menuButton"
+            style="@style/ToolbarButton"
+            android:text="@string/show_menu" />
         <Button
             android:id="@+id/reloadButton"
             style="@style/ToolbarButton"
@@ -55,6 +53,7 @@
         android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/navigationRail"
             android:layout_width="132dp"
             android:layout_height="match_parent"
             android:orientation="vertical"
@@ -138,6 +137,7 @@
         </LinearLayout>
 
         <View
+            android:id="@+id/navigationDivider"
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:background="@color/black" />

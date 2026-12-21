@@ -3,7 +3,8 @@
     <string name="app_name">GitHub</string>
     <string name="github_mark">GitHub mark</string>
     <string name="workspace_title">GitHub Copilot</string>
-    <string name="workspace_subtitle">AGENT WORKSPACE</string>
+    <string name="show_menu">Menu</string>
+    <string name="hide_menu">Close menu</string>
     <string name="section_workspace">WORKSPACE</string>
     <string name="section_account">ACCOUNT</string>
     <string name="section_browse">BROWSE</string>
@@ -23,6 +24,7 @@
     <string name="larger_text">Increase web text size</string>
     <string name="loading">Loading GitHub...</string>
     <string name="page_failed">Page could not load. Check your connection and tap Reload.</string>
+    <string name="webview_update_required">Your Android System WebView is too old for GitHub. Update it to use chat.</string>
     <string name="page_chat">COPILOT CHAT  /  github.com</string>
     <string name="page_github">GITHUB  /  Web workspace</string>
     <string name="page_sign_in">SIGN IN  /  GitHub account</string>
