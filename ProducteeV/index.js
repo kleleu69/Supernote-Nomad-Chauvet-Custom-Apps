@@ -22,8 +22,9 @@ import {loadState, updateState} from './src/store';
 import {completeTrackedTask} from './src/tasks';
 import {PenTiming, SNAP_HOLD_MS} from './src/penTiming';
 import {GESTURE_TIMING_ENABLED} from './src/features';
-import {createIdleScheduler, scanCurrentNote} from './src/digests';
-import {loadDigests, loadScanCheckpoint, saveDigest, saveScanCheckpoint} from './src/digestStore';
+import {createIdleScheduler, NoteRevisionChangedError, refreshSavedSummary, scanCurrentNote, summaryExclusions} from './src/digests';
+import {loadNoteData, saveDigest, saveScanCheckpoint, saveNoteSummary} from './src/digestStore';
+import {loadSummaryIntoDigest, loadDateFormat} from './src/preferences';
 import {syncNativeDigest} from './src/nativeDigests';
 import {assertActiveNote, assertNoteScope, getActiveNote, NoteContextChangedError} from './src/noteContext';
 import {
@@ -82,6 +83,12 @@ async function restoreFloatingLauncher(path) {
 async function restoreCurrentNoteLauncher() {
   const note = await readActiveNote();
   await restoreFloatingLauncher(note?.path);
+  if (note) {
+    digestFailures.delete(note.path);
+    digestRevisionRetries.delete(note.path);
+    digestUpdatedAt.delete(note.path);
+    scheduleNoteDigest();
+  }
 }
 
 let activeNotePath = '';
@@ -184,6 +191,8 @@ let digestBusy = false;
 let digestRescanPending = false;
 const digestUpdatedAt = new Map();
 const digestFailures = new Map();
+const digestRevisionRetries = new Map();
+const exportedSummaries = new Map();
 let noteActivityVersion = 0;
 let noteContentVersion = 0;
 const scheduleNoteDigest = createIdleScheduler(() => {
@@ -199,6 +208,7 @@ async function updateNoteDigests(path, force = false) {
   if (!path || !/\.note$/i.test(path)) return;
   const note = await readActiveNote();
   if (!note || note.path !== path) return;
+  if (force) digestRevisionRetries.delete(path);
   if (!force && digestFailures.has(path) &&
       digestFailures.get(path) === await BoxTodoNative.noteRevision(path)) return;
   if (digestBusy) {
@@ -209,42 +219,97 @@ async function updateNoteDigests(path, force = false) {
   const now = Date.now();
   if (!force && now - (digestUpdatedAt.get(path) || 0) < 5 * 60 * 1000) return;
   digestBusy = true;
+  const startedAt = Date.now();
   const version = noteActivityVersion;
+  let completedPages = 0;
+  let summaryAttempted = false;
+  let previousIndex;
+  let cachedSummary;
+  let nativeDigestFailed = false;
+  const refreshSummary = async (index, final = false) => {
+    if ((summaryAttempted && !final) || version !== noteActivityVersion) return;
+    summaryAttempted = true;
+    try {
+      blog('[refresh] Summary');
+      if (!NativeModules.SavedOcr) throw new Error('Saved Supernote OCR reader is unavailable in this build');
+      const state = await loadState();
+      const exclusions = summaryExclusions(final ? [index] : [previousIndex, index],
+        state.tasks.filter(task => task.path === path));
+      const started = Date.now();
+      await refreshSavedSummary(path, NativeModules.SavedOcr, BoxTodoNative, () => assertActiveNote(note),
+        async (summaryPath, summary, revision) => {
+          await saveNoteSummary(summaryPath, summary, revision);
+          cachedSummary = {summary, revision};
+        }, async summary => {
+          DeviceEventEmitter.emit('boxtodo_changed');
+          blog(`[summary] ${summary.lines.length} lines from saved Supernote OCR in ${Date.now() - started} ms`);
+          const text = summary.lines.map(line => line.text).join('\n');
+          if (text && !nativeDigestFailed && await loadSummaryIntoDigest() && exportedSummaries.get(path) !== text) {
+            await assertActiveNote(note);
+            let exported;
+            try {
+              exported = await syncNativeDigest(path, text);
+            } catch (error) {
+              nativeDigestFailed = true;
+              throw error;
+            }
+            exportedSummaries.set(path, text);
+            blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
+          }
+        }, {cached: cachedSummary, exclusions});
+    } catch (error) {
+      if (!(error instanceof NoteContextChangedError)) {
+        blog(`[summary] ${error && error.message}`);
+        toast(`Summary update failed: ${error && error.message ? error.message : 'unknown error'}`);
+      }
+    }
+  };
   try {
     if (!(await ensurePerms())) throw new Error('File permission is required');
-    const previous = (await loadDigests())[path];
-    const checkpoint = force ? null : await loadScanCheckpoint(path);
+    blog('[refresh] Tasks');
+    await syncWithTodoApp();
+    await assertActiveNote(note);
+    DeviceEventEmitter.emit('boxtodo_changed');
+    const data = await loadNoteData(path);
+    previousIndex = data.digest;
+    cachedSummary = data.savedSummary;
+    const checkpoint = force ? null : data.checkpoint;
+    blog('[refresh] Recent dates, then References on each page');
     let progressStarted = false;
     const digest = await scanCurrentNote(
       path, PluginFileAPI, PluginCommAPI, PluginNoteAPI, BoxTodoNative, () => noteActivityVersion,
       (page, total) => {
         if (!progressStarted && page > 0) blog(`[digest] Resuming after ${page}/${total} completed pages`);
         progressStarted = true;
+        completedPages = page;
+        if (page > 0 && (page % 10 === 0 || page === total)) {
+          blog(`[digest] Progress ${page}/${total} in ${Date.now() - startedAt} ms`);
+        }
         DeviceEventEmitter.emit('producteev_index_progress', {path, page, total});
       },
-      previous, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
+      previousIndex, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
-      {checkpoint, onCheckpoint: snapshot => saveScanCheckpoint(path, snapshot),
-        contentVersion: () => noteContentVersion},
+      // Cross-revision prefix reuse remains disabled until real edit and sync validation.
+      {checkpoint, onCheckpoint: async snapshot => {
+        await saveScanCheckpoint(path, snapshot);
+        if (snapshot.pages.length === 1 || snapshot.pages.length % 10 === 0 ||
+            snapshot.pages.length === snapshot.totalPages) {
+          DeviceEventEmitter.emit('boxtodo_changed');
+        }
+        if (snapshot.pages.length) await refreshSummary(snapshot);
+      },
+        contentVersion: () => noteContentVersion, dateFormat: await loadDateFormat(),
+        onTiming: (page, timing) => blog(`[digest timing] ${page} pages: fetch=${timing.fetch}ms size=${timing.size}ms detection=${timing.detection}ms OCR=${timing.ocr}ms checkpoint=${timing.checkpoint}ms`)},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);
+    await refreshSummary(digest, true);
+    blog(`[digest] Completed index in ${Date.now() - startedAt} ms`);
     digestFailures.delete(path);
+    digestRevisionRetries.delete(path);
     digestUpdatedAt.set(path, Date.now());
     DeviceEventEmitter.emit('boxtodo_changed');
-    if (digest.summary?.lines?.length) {
-      try {
-        await assertActiveNote(note);
-        const exported = await syncNativeDigest(path, digest.summary.lines.map(line => line.text));
-        blog(`[native-digest] ${exported.status} #${exported.row.id}; readback verified`);
-      } catch (error) {
-        if (error instanceof NoteContextChangedError) throw error;
-        digestUpdatedAt.delete(path);
-        blog(`[native-digest] ${error && error.message}`);
-        toast(`Note indexed; native Digest update failed: ${error && error.message ? error.message : 'unknown error'}`);
-      }
-    }
   } catch (e) {
     blog(`[digest] ${e && e.message}`);
     if (!(e instanceof NoteContextChangedError) && activeNotePath === path && version === noteActivityVersion) {
@@ -254,15 +319,28 @@ async function updateNoteDigests(path, force = false) {
         if (error instanceof NoteContextChangedError) return;
         throw error;
       }
-      digestRescanPending = false;
-      try {
-        digestFailures.set(path, await BoxTodoNative.noteRevision(path));
-      } catch (error) {
-        blog(`[digest] Could not record failed note revision: ${String(error)}`);
+      const lastRetryPage = digestRevisionRetries.get(path);
+      if (e instanceof NoteRevisionChangedError && (lastRetryPage === undefined || completedPages > lastRetryPage)) {
+        digestRevisionRetries.set(path, completedPages);
+        digestFailures.delete(path);
+        digestUpdatedAt.delete(path);
+        digestRescanPending = true;
+        blog(`[digest] Revision changed while ${e.stage}; retrying after the note is idle`);
+      } else {
+        digestRescanPending = false;
+        try {
+          digestFailures.set(path, await BoxTodoNative.noteRevision(path));
+        } catch (error) {
+          blog(`[digest] Could not record failed note revision: ${String(error)}`);
+        }
+        toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
       }
-      toast(`ProducteeV index failed: ${e && e.message ? e.message : 'unknown error'}`);
+    } else if (activeNotePath === path && version !== noteActivityVersion) {
+      digestRescanPending = true;
+      blog('[digest] Note activity interrupted indexing; retrying after idle');
     }
   } finally {
+    await refreshSummary();
     digestBusy = false;
     DeviceEventEmitter.emit('producteev_index_progress', null);
     if (digestRescanPending && activeNotePath) {
@@ -500,6 +578,8 @@ async function handlePenUp(els, timingTicket) {
     if (!note) return;
     const path = note.path;
     digestFailures.delete(path);
+    digestRevisionRetries.delete(path);
+    digestUpdatedAt.delete(path);
     const page0 = unwrapR(await PluginCommAPI.getCurrentPageNum());
     if (typeof page0 !== 'number') return;
     scheduleNoteDigest();
@@ -583,6 +663,12 @@ PluginManager.registerEventListener('event_pen_up', 1, {
   onMsg(els) {
     noteContentVersion++;
     noteActivityVersion++;
+    if (activeNotePath) {
+      digestFailures.delete(activeNotePath);
+      digestRevisionRetries.delete(activeNotePath);
+      digestUpdatedAt.delete(activeNotePath);
+      scheduleNoteDigest();
+    }
     handlePenUp(els, penTiming.ticket());
   },
 });
@@ -590,7 +676,10 @@ PluginManager.registerEventListener('event_pen_up', 1, {
 // ---- To-Do provider changes ------------------------------------------------------------------
 DeviceEventEmitter.addListener('boxtodo_tasks_changed', () => {
   syncWithTodoApp()
-    .then(() => DeviceEventEmitter.emit('boxtodo_changed'))
+    .then(() => {
+      DeviceEventEmitter.emit('boxtodo_changed');
+      scheduleNoteDigest();
+    })
     .catch(e => {
       blog(`[sync] ${e && e.message}`);
       toast('ProducteeV could not sync with To-Do.');
@@ -601,6 +690,14 @@ DeviceEventEmitter.addListener('producteev_refresh_digest', path => {
   updateNoteDigests(path, true).catch(reportFloatingError);
 });
 
+DeviceEventEmitter.addListener('producteev_digest_option_changed', ({path, enabled}) => {
+  exportedSummaries.delete(path);
+  if (enabled) {
+    digestUpdatedAt.delete(path);
+    updateNoteDigests(path).catch(reportFloatingError);
+  }
+});
+
 DeviceEventEmitter.addListener('producteev_note_scope', event => {
   noteActivityVersion++;
   if (!event.active) {
@@ -608,13 +705,16 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
     scheduleNoteDigest.cancel();
     digestRescanPending = false;
     if (panelVisible) {
-      panelVisible = false;
+      setPanelVisibility(false);
       PluginManager.closePluginView().catch(error => blog(`[context] ${error && error.message}`));
     }
   } else {
     readActiveNote()
       .then(note => {
         if (note) {
+          digestFailures.delete(note.path);
+          digestRevisionRetries.delete(note.path);
+          digestUpdatedAt.delete(note.path);
           scheduleNoteDigest();
           DeviceEventEmitter.emit('boxtodo_changed');
         }
@@ -626,16 +726,20 @@ DeviceEventEmitter.addListener('producteev_note_scope', event => {
 DeviceEventEmitter.addListener('producteev_floating_error', reportFloatingError);
 let panelVisible = false;
 let floatingToggleBusy = false;
+function setPanelVisibility(visible) {
+  panelVisible = visible;
+  if (FloatingLauncher) FloatingLauncher.setPanelVisible(visible).catch(reportFloatingError);
+}
 DeviceEventEmitter.addListener('producteev_panel_visibility', visible => {
-  panelVisible = visible === true;
+  setPanelVisibility(visible === true);
 });
-DeviceEventEmitter.addListener('producteev_floating_open', async () => {
+async function openFloatingPanel(menu = false) {
   if (floatingToggleBusy) return;
   floatingToggleBusy = true;
   try {
-    if (panelVisible) {
+    if (panelVisible && !menu) {
       if (await PluginManager.closePluginView() !== true) throw new Error('Could not fold the ProducteeV panel');
-      panelVisible = false;
+      setPanelVisibility(false);
       return;
     }
     const note = await readActiveNote();
@@ -643,21 +747,21 @@ DeviceEventEmitter.addListener('producteev_floating_open', async () => {
       throw new Error('Open a note before using ProducteeV');
     }
     if (await PluginManager.showPluginView() !== true) throw new Error('Could not open the ProducteeV panel');
-    panelVisible = true;
+    setPanelVisibility(true);
+    DeviceEventEmitter.emit(menu ? 'producteev_main_menu' : 'producteev_panel_open');
     updateNoteDigests(note.path).catch(reportFloatingError);
-    syncWithTodoApp()
-      .then(() => DeviceEventEmitter.emit('boxtodo_changed'))
-      .catch(reportFloatingError);
   } catch (error) {
     reportFloatingError(error);
   } finally {
     floatingToggleBusy = false;
   }
-});
+}
+DeviceEventEmitter.addListener('producteev_floating_open', () => openFloatingPanel());
+DeviceEventEmitter.addListener('producteev_floating_menu', () => openFloatingPanel(true));
 
 PluginManager.registerPluginLifeListener({
   onMsg(event) {
-    if (event.state === 3 || event.state === 4 || event.state === 5) panelVisible = false;
+    if (event.state === 3 || event.state === 4 || event.state === 5) setPanelVisibility(false);
     if (!FloatingLauncher) return;
     if (event.state === 4 || event.state === 5) {
       noteActivityVersion++;
@@ -690,7 +794,8 @@ PluginManager.registerButton(1, ['NOTE'], {
 });
 PluginManager.registerButtonListener({
   onButtonPress() {
-    panelVisible = true;
+    setPanelVisibility(true);
+    DeviceEventEmitter.emit('producteev_panel_open');
     readActiveNote()
       .then(note => {
         const path = note?.path;
@@ -701,11 +806,5 @@ PluginManager.registerButtonListener({
         blog(`[digest] ${e && e.message}`);
         toast('ProducteeV could not identify the current note.');
       });
-    syncWithTodoApp()
-      .catch(e => {
-        blog(`[sync] ${e && e.message}`);
-        toast('ProducteeV could not sync with To-Do.');
-      })
-      .then(() => DeviceEventEmitter.emit('boxtodo_changed'));
   },
 });

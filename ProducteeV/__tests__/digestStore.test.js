@@ -2,7 +2,7 @@ const mockReadText = jest.fn();
 const mockWriteText = jest.fn();
 
 jest.mock('react-native', () => ({
-  NativeModules: {BoxTodoNative: {readText: (...args) => mockReadText(...args), writeDigestTextAtomic: (...args) => mockWriteText(...args)}},
+  NativeModules: {BoxTodoNative: {readDigestText: (...args) => mockReadText(...args), writeDigestTextAtomic: (...args) => mockWriteText(...args)}},
 }));
 
 beforeEach(() => {
@@ -38,6 +38,18 @@ test('creates a new index when the file is absent', async () => {
     null,
     JSON.stringify({'/new.note': {updated: 2}}),
   );
+});
+
+test('loads the active index, checkpoint and Summary consistently with one file read', async () => {
+  const digest = {updated: 2};
+  const checkpoint = {pages: [{page: 0, text: 'Completed'}]};
+  const savedSummary = {summary: {lines: [{page: 0, text: 'Body'}]}, revision: 'revision'};
+  mockReadText.mockResolvedValue(JSON.stringify({
+    '/note.note': digest, __scanCheckpoints: {'/note.note': checkpoint},
+    __savedOcrSummaries: {'/note.note': savedSummary},
+  }));
+  expect(await require('../src/digestStore').loadNoteData('/note.note')).toEqual({digest, checkpoint, savedSummary});
+  expect(mockReadText).toHaveBeenCalledTimes(1);
 });
 
 test('serializes concurrent index updates so neither note is lost', async () => {
@@ -90,6 +102,18 @@ test('a failed checkpoint write is reported and preserves the prior saved progre
   expect(await loadScanCheckpoint('/note')).toEqual(saved);
 });
 
+test('Summary updates preserve completed indexes and partial progress for every note', async () => {
+  let contents = JSON.stringify({'/note': {updated: 1}, __scanCheckpoints: {'/note': {pages: [{page: 0, text: 'done'}]}}});
+  mockReadText.mockImplementation(async () => contents);
+  mockWriteText.mockImplementation(async (expected, text) => { expect(expected).toBe(contents); contents = text; });
+  const {saveNoteSummary, loadNoteSummary, loadDigests, loadScanCheckpoint} = require('../src/digestStore');
+  await saveNoteSummary('/note', {lines: [{page: 3, text: 'Saved OCR'}]}, 'revision');
+  await saveNoteSummary('/other', {lines: []}, 'other revision');
+  expect(await loadDigests()).toEqual({'/note': {updated: 1}});
+  expect(await loadScanCheckpoint('/note')).toEqual({pages: [{page: 0, text: 'done'}]});
+  expect(await loadNoteSummary('/note')).toMatchObject({revision: 'revision', summary: {lines: [{page: 3, text: 'Saved OCR'}]}});
+});
+
 test('corrections update references and summaries and survive identical rescans', async () => {
     let contents = JSON.stringify({'/note': {
       updated: 1, pages: [{page: 0, text: 'Reference #12.'}], headings: [], corrections: [],
@@ -100,7 +124,7 @@ test('corrections update references and summaries and survive identical rescans'
     await saveOcrCorrection('/note', 0, 'Reference #12.', null, 'Reference #123.');
     let digest = JSON.parse(contents)['/note'];
     expect(digest.references[0].value).toBe('123');
-    expect(digest.summary.sentences[0].text).toBe('Reference #123.');
+    expect(digest.summary.sentences).toEqual([]);
     await saveDigest('/note', {updated: 2, pages: [{page: 0, text: 'Reference #12.'}], headings: []});
     digest = JSON.parse(contents)['/note'];
     expect(digest.corrections[0].text).toBe('Reference #123.');

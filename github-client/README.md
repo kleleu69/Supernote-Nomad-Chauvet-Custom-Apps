@@ -1,13 +1,12 @@
 # GitHub Client for Supernote Nomad
 
-A lightweight WebView wrapper that delivers the full GitHub mobile experience
-on the Supernote Nomad e-ink tablet with minimum energy consumption.
+A lightweight GitHub WebView client for the Supernote Nomad e-ink tablet.
 
 ## Features
 
-- Full GitHub mobile web UI: issues, pull requests, notifications, code review
-- An agent-workspace layout that opens Copilot Chat, with GitHub, back, forward,
-  reload and persistent web text-size controls
+- GitHub web UI: issues, pull requests, notifications and code review
+- A full-width Copilot workspace, with an expandable menu for GitHub, feedback,
+  back, forward and persistent web text-size controls
 - A private feedback editor for observations and ideas; save locally, then copy
   into a chat or explicitly share via another app
 - Persistent login via cookie storage (no re-authentication after reboot)
@@ -23,7 +22,8 @@ check your access. A personal subscription is attached to your GitHub account;
 there is no separate Nomad invitation or subscription. For an organization plan,
 an administrator must assign you a Copilot seat. The app cannot verify your plan.
 
-Use **Chat** and **GitHub** in the workspace rail to switch pages, and **A-** / **A+** to
+Tap **Menu** to reveal the workspace rail. Use **Chat** and **GitHub** to switch
+pages, and **A-** / **A+** to
 adjust web text size (80–160%). Back and Forward navigate the web history.
 Chat history, repository selection and available agent actions are provided by
 GitHub's site, not by native VS Code agents.
@@ -32,6 +32,12 @@ Chat availability, usage limits and
 features depend on your GitHub account, GitHub's website and the device's Android
 System WebView. This is GitHub's web experience, not a native GitHub Mobile app
 or an offline chatbot. Internet access is required.
+
+Some Nomads ship with an old Android System WebView. The app supplies two
+missing JavaScript features used by GitHub at page startup on github.com only;
+this is not a substitute for a current WebView, and future GitHub changes may
+require an update. The app reports when its WebView cannot install this
+compatibility script. It does not change the device's system WebView.
 
 Tap **Feedback** to write observations as you use your Nomad. **Save** keeps the
 text in the app's private, non-backed-up storage; it survives app restarts but
@@ -51,6 +57,8 @@ cd github-client
 ./gradlew assembleDebug --no-daemon
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The compatibility checks can be run with `node tests/github-compat.test.js`.
 
 ## Sideload to Supernote Nomad
 

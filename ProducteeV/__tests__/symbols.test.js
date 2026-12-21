@@ -50,6 +50,16 @@ test('four crossing strokes become a clean hash and remain detectable without fu
   expect(second.hashes[0].changes).toEqual([]);
 });
 
+test('detects a small handwritten hash whose lines cross near their ends', async () => {
+  const elements = [
+    ink(1, path([[504, 400], [504, 420]])),
+    ink(2, path([[516, 400], [516, 420]])),
+    ink(3, path([[503, 404], [523, 404]])),
+    ink(4, path([[503, 416], [523, 416]])),
+  ];
+  expect((await pageSymbols(elements, size)).hashes).toHaveLength(1);
+});
+
 test.each([-1, 4])('unreadable stroke points (%s) preserve the ink and do not prevent other symbol detections', async count => {
   const broken = ink(175, path([[700, 700], [740, 700], [740, 740], [700, 740], [700, 700]]));
   broken.stroke.points.size = async () => count;
@@ -104,12 +114,48 @@ test('rough empty and oversized-tick boxes become equal squares without losing t
   expect(again.squares.flatMap(square => square.changes)).toEqual([]);
 });
 
+test('one-pixel native quantization does not repeatedly rewrite a rendered task square', async () => {
+  const elements = [
+    label(400, 520),
+    ink(10, path([[500, 500], [526, 500], [536, 534], [501, 534], [500, 500]])),
+  ];
+  apply(await pageSymbols(elements, size));
+  elements[1].geometry.points[1].x -= 1;
+  elements[1].geometry.points[1].y += 1;
+  const result = await pageSymbols(elements, size);
+  expect(result.squares).toHaveLength(1);
+  expect(result.squares[0].changes).toEqual([]);
+});
+
+test('one-pixel native quantization does not repeatedly rewrite a rendered checkmark', async () => {
+  const elements = [
+    label(400, 720),
+    ink(11, path([[500, 700], [550, 700], [550, 736], [500, 736], [500, 700]])),
+    ink(12, path([[505, 700], [522, 725], [580, 660]])),
+  ];
+  apply(await pageSymbols(elements, size));
+  elements[2].geometry.points[1].x -= 1;
+  elements[2].geometry.points[1].y += 1;
+  const result = await pageSymbols(elements, size);
+  expect(result.squares).toHaveLength(1);
+  expect(result.squares[0].checked).toBe(true);
+  expect(result.squares[0].changes).toEqual([]);
+});
+
 test('square-looking letters inside words and unlabeled outlines remain untouched', async () => {
   const letter = ink(10, path([[500, 500], [526, 500], [536, 534], [501, 534], [500, 500]]));
+  letter.stroke.points.size = jest.fn(letter.stroke.points.size);
   expect((await pageSymbols([letter], size)).squares).toEqual([]);
   expect((await pageSymbols([label(490, 520), letter], size)).squares).toEqual([]);
   expect((await pageSymbols([label(400, 520), letter,
     ink(11, path([[550, 500], [560, 530]]))], size)).squares).toEqual([]);
+  expect(letter.stroke.points.size).not.toHaveBeenCalled();
+});
+
+test('accepts a separated task box with a small but visible gap after the label', async () => {
+  const box = ink(10, path([[500, 500], [540, 500], [540, 535], [500, 535], [500, 500]]));
+  expect((await pageSymbols([label(478, 520), box], size)).squares).toHaveLength(1);
+  expect((await pageSymbols([label(481, 520), box], size)).squares).toEqual([]);
 });
 
 test('ticked geometry retraces only the two checkmark arms, never a triangle', () => {

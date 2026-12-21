@@ -16,10 +16,13 @@ import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : AppCompatActivity() {
 
@@ -38,6 +41,16 @@ class MainActivity : AppCompatActivity() {
         pageStatus = findViewById(R.id.pageStatus)
 
         configureWebView()
+        val menuButton = findViewById<Button>(R.id.menuButton)
+        fun setMenuVisible(visible: Boolean) {
+            findViewById<View>(R.id.navigationRail).visibility = if (visible) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.navigationDivider).visibility = if (visible) View.VISIBLE else View.GONE
+            menuButton.setText(if (visible) R.string.hide_menu else R.string.show_menu)
+        }
+        setMenuVisible(savedInstanceState?.getBoolean(MENU_VISIBLE_KEY) ?: false)
+        menuButton.setOnClickListener {
+            setMenuVisible(findViewById<View>(R.id.navigationRail).visibility != View.VISIBLE)
+        }
         findViewById<View>(R.id.githubButton).setOnClickListener { webView.loadUrl(GITHUB_URL) }
         findViewById<View>(R.id.chatButton).setOnClickListener { openChat() }
         findViewById<View>(R.id.signInButton).setOnClickListener { webView.loadUrl(SIGN_IN_URL) }
@@ -116,8 +129,12 @@ class MainActivity : AppCompatActivity() {
         // DOM storage for session data (required by GitHub's frontend)
         settings.domStorageEnabled = true
 
-        // Mobile user-agent for GitHub's responsive mobile layout
-        settings.userAgentString = GITHUB_MOBILE_UA
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val script = assets.open("github-compat.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("https://github.com"))
+        } else {
+            Toast.makeText(this, R.string.webview_update_required, Toast.LENGTH_LONG).show()
+        }
 
         // Persistent cookies so the user stays logged in between sessions
         CookieManager.getInstance().apply {
@@ -263,6 +280,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(MENU_VISIBLE_KEY, findViewById<View>(R.id.navigationRail).visibility == View.VISIBLE)
         webView.saveState(outState)
     }
 
@@ -290,6 +308,7 @@ class MainActivity : AppCompatActivity() {
         private const val SIGN_IN_URL = "https://github.com/login?return_to=%2Fcopilot"
         private const val PLAN_URL = "https://github.com/settings/copilot"
         private const val TEXT_ZOOM_KEY = "web_text_zoom"
+        private const val MENU_VISIBLE_KEY = "menu_visible"
 
         private const val LIGHT_THEME_SCRIPT = """
             (function() {
@@ -314,12 +333,5 @@ class MainActivity : AppCompatActivity() {
                 }
             })();
         """
-
-        // Mobile browser UA that gets GitHub's responsive mobile layout,
-        // equivalent to what the GitHub Android app renders for web content
-        private const val GITHUB_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 10; Mobile) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Chrome/120.0.0.0 Mobile Safari/537.36"
     }
 }

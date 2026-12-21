@@ -4,10 +4,10 @@
     "pluginID":  "bx7t0d0plg4k9m2q",
     "jsMainPath":  "index",
     "iconPath":  "assets/icon.png",
-    "desc":  "Neat task squares and # markers, references, automatic native Digest overviews and boxed dates with source-page links.",
+    "desc":  "Tasks, compact references, boxed dates and fast saved-OCR summaries with optional native Digests and page links.",
     "author":  "kleleu69",
-    "versionName":  "1.4.3",
-    "versionCode":  "27",
+    "versionName":  "1.4.20",
+    "versionCode":  "63",
     "uses-permissions":  [
                              "plugin.permission.FILE:READ",
                              "plugin.permission.FILE:WRITE"

@@ -3,13 +3,13 @@ import {deriveDigest} from './digests';
 import {possibleDateFromLine} from './dates';
 
 const {BoxTodoNative} = NativeModules;
-const DIGEST_PATH = '/storage/emulated/0/MyStyle/producteev-digests.json';
 const CHECKPOINTS_KEY = '__scanCheckpoints';
+const SUMMARIES_KEY = '__savedOcrSummaries';
 
 let chain = Promise.resolve();
 
 async function loadDigestSnapshot() {
-  const text = await BoxTodoNative.readText(DIGEST_PATH);
+  const text = await BoxTodoNative.readDigestText();
   if (text === null) return {text, data: {}};
   const data = JSON.parse(text);
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -21,6 +21,7 @@ async function loadDigestSnapshot() {
 export async function loadDigests() {
   const {data} = await loadDigestSnapshot();
   delete data[CHECKPOINTS_KEY];
+  delete data[SUMMARIES_KEY];
   return data;
 }
 
@@ -41,6 +42,36 @@ export function saveScanCheckpoint(path, checkpoint) {
   const run = chain.then(async () => {
     const {text, data} = await loadDigestSnapshot();
     data[CHECKPOINTS_KEY] = {...checkpoints(data), [path]: checkpoint};
+    await BoxTodoNative.writeDigestTextAtomic(text, JSON.stringify(data));
+  });
+  chain = run.catch(() => {});
+  return run;
+}
+
+function summaries(data) {
+  const saved = data[SUMMARIES_KEY];
+  if (saved === undefined) return {};
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid saved OCR summaries.');
+  return saved;
+}
+
+export async function loadNoteSummary(path) {
+  return summaries((await loadDigestSnapshot()).data)[path] ?? null;
+}
+
+export async function loadNoteData(path) {
+  const {data} = await loadDigestSnapshot();
+  return {
+    digest: data[path] ?? null,
+    checkpoint: checkpoints(data)[path] ?? null,
+    savedSummary: summaries(data)[path] ?? null,
+  };
+}
+
+export function saveNoteSummary(path, summary, revision) {
+  const run = chain.then(async () => {
+    const {text, data} = await loadDigestSnapshot();
+    data[SUMMARIES_KEY] = {...summaries(data), [path]: {summary, revision, updated: Date.now()}};
     await BoxTodoNative.writeDigestTextAtomic(text, JSON.stringify(data));
   });
   chain = run.catch(() => {});

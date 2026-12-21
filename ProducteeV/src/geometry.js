@@ -54,21 +54,29 @@ export function emrToPixel(p, maxX, maxY, W, H) {
   return {x: W - (p.y / maxY) * W, y: (p.x / maxX) * H};
 }
 
-export async function readStrokePoints(element, size, onUnavailable = message => { throw new Error(message); }) {
+export async function readStrokePoints(element, size, onUnavailable = message => { throw new Error(message); }, cache) {
+  if (cache?.has(element)) return cache.get(element);
   const accessor = element.stroke.points;
   const count = await accessor.size();
   if (!Number.isSafeInteger(count) || count < 0) {
     onUnavailable(`stroke ${element.numInPage}: sample points unavailable (count ${count})`);
+    cache?.set(element, []);
     return [];
   }
-  if (count === 0) return [];
+  if (count === 0) {
+    cache?.set(element, []);
+    return [];
+  }
   const raw = await accessor.getRange(0, count);
   if (!Array.isArray(raw) || raw.length !== count ||
       !raw.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y))) {
     onUnavailable(`stroke ${element.numInPage}: incomplete sample points (expected ${count}, received ${Array.isArray(raw) ? raw.length : typeof raw})`);
+    cache?.set(element, []);
     return [];
   }
-  return raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
+  const points = raw.map(point => emrToPixel(point, element.maxX, element.maxY, size.width, size.height));
+  cache?.set(element, points);
+  return points;
 }
 
 /**

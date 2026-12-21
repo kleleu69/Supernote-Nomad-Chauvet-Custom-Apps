@@ -3,6 +3,7 @@ package com.boxtodo
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.DatabaseUtils
 import android.net.Uri
 import android.os.Environment
@@ -475,6 +476,16 @@ class NativeDigestsModule(private val context: ReactApplicationContext) :
                 promise.resolve(report)
             } catch (error: Exception) { reject(promise, error, "inspection", false) }
         }
+    }
+
+    @ReactMethod
+    fun openDigestApp(promise: Promise) {
+        try {
+            val intent = context.packageManager.getLaunchIntentForPackage(PACKAGE)
+                ?: fail("UNAVAILABLE", "The native Digest app is not available")
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            promise.resolve(true)
+        } catch (error: Exception) { reject(promise, error, "open-native-app", false) }
     }
 
     @ReactMethod

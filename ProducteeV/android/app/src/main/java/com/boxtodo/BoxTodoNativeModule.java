@@ -27,10 +27,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
-import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,8 +39,8 @@ import java.util.regex.Pattern;
 public class BoxTodoNativeModule extends ReactContextBaseJavaModule {
     private static final String TAG = "BoxTodo";
     private static final Uri TASKS = Uri.parse("content://com.ratta.supernote.task.provider/tasks_table");
-    private static final String LOG_PATH = "/storage/emulated/0/MyStyle/boxtodo-log.txt";
     private static final long LOG_CAP = 262_144;
+    private final DigestIndexStore digestIndex;
     private final Handler main = new Handler(Looper.getMainLooper());
     private ContentObserver taskObserver;
     private final Runnable notifyTaskChange = () -> {
@@ -56,6 +53,8 @@ public class BoxTodoNativeModule extends ReactContextBaseJavaModule {
 
     public BoxTodoNativeModule(ReactApplicationContext ctx) {
         super(ctx);
+        digestIndex = new DigestIndexStore(ctx.getFilesDir(),
+                new File("/storage/emulated/0/MyStyle/producteev-digests.json"));
     }
 
     @Override
@@ -69,7 +68,7 @@ public class BoxTodoNativeModule extends ReactContextBaseJavaModule {
     public void appendLog(String text, Promise promise) {
         Log.i(TAG, text);
         try {
-            File f = new File(LOG_PATH);
+            File f = new File(digestIndex.directory(), "boxtodo-log.txt");
             // Plugins may not delete files, so cap by truncating in place.
             boolean truncate = f.length() > LOG_CAP;
             try (FileOutputStream out = new FileOutputStream(f, !truncate)) {
@@ -77,7 +76,8 @@ public class BoxTodoNativeModule extends ReactContextBaseJavaModule {
             }
             promise.resolve(true);
         } catch (Exception e) {
-            promise.resolve(false);
+            Log.w(TAG, "Could not write private ProducteeV log", e);
+            promise.reject("LOG_WRITE_FAILED", e.getMessage(), e);
         }
     }
 
@@ -126,31 +126,21 @@ public class BoxTodoNativeModule extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
+    public void readDigestText(Promise promise) {
+        try {
+            promise.resolve(digestIndex.read());
+        } catch (Exception e) {
+            promise.reject("DIGEST_READ_FAILED", e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+        }
+    }
+
+    @ReactMethod
     public void writeDigestTextAtomic(String expected, String text, Promise promise) {
-        synchronized (BoxTodoNativeModule.class) {
-            File target = new File("/storage/emulated/0/MyStyle/producteev-digests.json");
-            File temporary = null;
-            try {
-                byte[] current = target.exists() ? Files.readAllBytes(target.toPath()) : null;
-                byte[] original = expected == null ? null : expected.getBytes(StandardCharsets.UTF_8);
-                if (!Arrays.equals(current, original)) {
-                    throw new IllegalStateException("The index changed; refresh and try again");
-                }
-                temporary = File.createTempFile("producteev-digests-", ".tmp", target.getParentFile());
-                try (FileOutputStream out = new FileOutputStream(temporary)) {
-                    out.write(text.getBytes(StandardCharsets.UTF_8));
-                    out.getFD().sync();
-                }
-                Files.move(temporary.toPath(), target.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                promise.resolve(true);
-            } catch (Exception e) {
-                promise.reject("DIGEST_WRITE_FAILED", e.getClass().getSimpleName() + ": " + e.getMessage(), e);
-            } finally {
-                if (temporary != null && temporary.exists() && !temporary.delete()) {
-                    Log.w(TAG, "Could not remove temporary digest index");
-                }
-            }
+        try {
+            digestIndex.write(expected, text);
+            promise.resolve(true);
+        } catch (Exception e) {
+            promise.reject("DIGEST_WRITE_FAILED", e.getClass().getSimpleName() + ": " + e.getMessage(), e);
         }
     }
 
