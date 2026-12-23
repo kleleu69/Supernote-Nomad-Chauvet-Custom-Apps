@@ -92,6 +92,43 @@ class NoteCheckpointProofTest {
         assertEquals(0, NoteCheckpointProof.compare(path, anchor).reusablePages)
     }
 
+    @Test fun compareAllKeepsUnchangedPagesAfterAnEditAndAnchorsTheSameSnapshot() = fixture { path, file, tags, anchor ->
+        file.seek(file.length())
+        tags["PAGE2"] = block(file, "<PAGEID:second><TOTALPATH:0>").toString()
+        footer(file, tags)
+        val proof = NoteCheckpointProof.compareAll(path, listOf(anchor))
+        assertEquals(listOf(0, 2), proof.results.single().unchangedPages)
+        assertEquals(3, proof.pageCount)
+        assertEquals(requireNotNull(NoteCheckpointProof.capture(path)), proof.anchor)
+    }
+
+    @Test fun compareAllHandlesEachAnchorIndependently() = fixture { path, file, tags, anchor ->
+        file.seek(file.length())
+        tags["PAGE1"] = block(file, "<PAGEID:first><TOTALPATH:0>").toString()
+        footer(file, tags)
+        val middle = requireNotNull(NoteCheckpointProof.capture(path))
+        tags["PAGE3"] = block(file, "<PAGEID:third><TOTALPATH:0>").toString()
+        footer(file, tags)
+        val proof = NoteCheckpointProof.compareAll(path, listOf(anchor, middle, NoteCheckpointProof.Anchor(anchor.length, "0".repeat(64))))
+        assertEquals(listOf(listOf(1), listOf(0, 1), emptyList<Int>()), proof.results.map { it.unchangedPages })
+        assertEquals("existing note bytes changed", proof.results[2].reason)
+    }
+
+    @Test fun compareAllNeverReusesPagesWhenSharedMetadataChanged() = fixture { path, file, tags, anchor ->
+        tags["FILE_FEATURE"] = "999"
+        footer(file, tags)
+        assertEquals(emptyList<Int>(), NoteCheckpointProof.compareAll(path, listOf(anchor)).results.single().unchangedPages)
+    }
+
+    @Test fun compareAllReportsMovedAndAddedPagesAsChanged() = fixture { path, file, tags, anchor ->
+        val second = tags.getValue("PAGE2")
+        tags["PAGE2"] = tags.getValue("PAGE3")
+        tags["PAGE3"] = second
+        tags["PAGE4"] = block(file, "<PAGEID:fourth>").toString()
+        footer(file, tags)
+        assertEquals(listOf(0), NoteCheckpointProof.compareAll(path, listOf(anchor)).results.single().unchangedPages)
+    }
+
     @Test fun inPlaceChangesNeverReusePages() = fixture { path, file, _, anchor ->
         file.seek(30)
         file.writeByte(0)

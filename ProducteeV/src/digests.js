@@ -482,15 +482,17 @@ function validNoteAnchor(anchor) {
     Number(anchor.length) <= 4294967295 && typeof anchor.digest === 'string' && /^[0-9a-f]{64}$/.test(anchor.digest);
 }
 
-function retainCheckpointPrefix(checkpoint, pages, totalPages, revision) {
-  const retained = {...checkpoint, totalPages, revision, pages: checkpoint.pages.slice(0, pages)};
-  for (const key of ['headings', 'dateLines', 'dateTitles', 'referenceLines', 'warnings']) {
-    retained[key] = checkpoint[key].filter(item => item.page < pages);
-  }
-  return retained;
+function pageRecord(source, page) {
+  const select = key => source[key].filter(item => item.page === page).map(({page: _page, ...item}) => item);
+  return {
+    text: source.pages[page].text,
+    headings: select('headings'), dateLines: select('dateLines'), dateTitles: select('dateTitles'),
+    referenceLines: select('referenceLines'),
+    warnings: source.warnings.filter(item => item.page === page).flatMap(item => item.parts),
+  };
 }
 
-export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete, dateFormat = 'DD/MM/YYYY', onTiming} = {}) {
+export async function scanNote(path, fileApi, commApi, onProgress, shouldContinue = () => true, onDateRectangles, onSymbols, onWarning, {checkpoint, onCheckpoint, onPageComplete, dateFormat = 'DD/MM/YYYY', onTiming, reusePages} = {}) {
   const count = result(await fileApi.getNoteTotalPageNum(path), 'Page count');
   if (!Number.isInteger(count) || count < 1) throw new Error('Invalid note page count');
   if (checkpoint) validateCheckpoint(checkpoint);
@@ -501,7 +503,7 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   const linesForDates = saved?.dateLines.slice() || [];
   const referenceLines = saved?.referenceLines.slice() || [];
   const issues = new Map((saved?.warnings || []).map(item => [item.page, new Set(item.parts)]));
-  const timing = {fetch: 0, size: 0, detection: 0, ocr: 0, checkpoint: 0};
+  const timing = {fetch: 0, size: 0, detection: 0, ocr: 0, checkpoint: 0, reused: 0};
   const state = () => ({
     headings: headings.slice(), pages: pages.slice(), dateLines: linesForDates.slice(),
     dateTitles: titlesForDates.slice(), referenceLines: referenceLines.slice(),
@@ -518,6 +520,21 @@ export async function scanNote(path, fileApi, commApi, onProgress, shouldContinu
   if (onProgress) onProgress(pages.length, count);
   for (let page = pages.length; page < count; page++) {
     if (!shouldContinue()) throw new Error('The note changed while indexing; try again');
+    const reused = reusePages?.get(page);
+    if (reused) {
+      // A verified-unchanged page keeps its earlier results; no fetch or recognition is needed.
+      pages.push({page, text: reused.text});
+      for (const [target, key] of [[headings, 'headings'], [linesForDates, 'dateLines'],
+        [titlesForDates, 'dateTitles'], [referenceLines, 'referenceLines']]) {
+        target.push(...reused[key].map(item => ({...item, page})));
+      }
+      if (reused.warnings.length) issues.set(page, new Set(reused.warnings));
+      timing.reused++;
+      if (onProgress) onProgress(page + 1, count);
+      if (!reusePages.has(page + 1) || (page + 1) % 25 === 0) await saveCheckpoint();
+      if (onTiming && page + 1 === count) onTiming(page + 1, {...timing});
+      continue;
+    }
     let start = Date.now();
     const [elementResponse, titleResponse] = await Promise.allSettled([
       fileApi.getElements(page, path), fileApi.getTitles(path, [page]),
@@ -755,27 +772,50 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
     Array.isArray(previous.pages);
   let savedCheckpoint = !force && checkpoint?.revision === revision && checkpoint.detectionVersion === 4 ? checkpoint : null;
   const proofAvailable = checkpointProof && typeof checkpointProof.captureCheckpointAnchor === 'function' &&
-    typeof checkpointProof.compareCheckpointAnchor === 'function';
+    typeof checkpointProof.compareCheckpointAnchors === 'function';
   let noteAnchor = savedCheckpoint?.noteAnchor || (reusable && previous.noteAnchor) || null;
   if (noteAnchor && !validNoteAnchor(noteAnchor)) throw new Error('Invalid ProducteeV note checkpoint anchor.');
+  let reusePages;
   if (!force && !reusable && !savedCheckpoint && proofAvailable) {
-    let candidate = checkpoint?.detectionVersion === 4 && checkpoint.noteAnchor ? checkpoint : null;
-    if (!candidate && previous?.indexVersion === 4 && previous.detectionVersion === 4 && previous.noteAnchor &&
+    // Newest results first: a partial checkpoint is fresher than the last complete index.
+    const candidates = [];
+    if (checkpoint?.detectionVersion === 4 && checkpoint.noteAnchor) candidates.push(checkpoint);
+    if (previous?.indexVersion === 4 && previous.detectionVersion === 4 && previous.noteAnchor &&
         Array.isArray(previous.pages)) {
-      candidate = {...previous, checkpointVersion: 1, totalPages: previous.pages.length};
+      candidates.push({...previous, checkpointVersion: 1, totalPages: previous.pages.length});
     }
-    if (candidate) {
+    for (const candidate of candidates) {
       validateCheckpoint(candidate);
-      const proof = await checkpointProof.compareCheckpointAnchor(path, candidate.noteAnchor.length, candidate.noteAnchor.digest);
-      await checkCurrent('checking incremental progress');
-      if (!proof || !Number.isInteger(proof.reusablePages) || !Number.isInteger(proof.pageCount) ||
-          proof.reusablePages < 0 || proof.pageCount < 0 || proof.reusablePages > proof.pageCount ||
-          typeof proof.reason !== 'string') {
-        throw new Error('Invalid ProducteeV note checkpoint proof.');
+    }
+    if (candidates.length) {
+      let proof;
+      try {
+        // One snapshot supplies both the reuse decision and the next baseline anchor.
+        proof = await checkpointProof.compareCheckpointAnchors(path, candidates.map(candidate => candidate.noteAnchor));
+      } catch (error) {
+        onIncremental(`Incremental reuse unavailable: ${error && error.message}`);
       }
-      const pages = Math.min(candidate.pages.length, proof.reusablePages);
-      onIncremental(`${proof.reason}; retaining ${pages} completed pages`);
-      if (pages) savedCheckpoint = retainCheckpointPrefix(candidate, pages, proof.pageCount, revision);
+      await checkCurrent('checking incremental progress');
+      if (proof) {
+        if (!Number.isInteger(proof.pageCount) || proof.pageCount < 0 || !Array.isArray(proof.results) ||
+            proof.results.length !== candidates.length || (proof.anchor != null && !validNoteAnchor(proof.anchor)) ||
+            !proof.results.every(item => typeof item?.reason === 'string' && Array.isArray(item.unchangedPages) &&
+              item.unchangedPages.every(page => Number.isInteger(page) && page >= 0 && page < proof.pageCount))) {
+          throw new Error('Invalid ProducteeV note checkpoint proof.');
+        }
+        if (!proof.anchor) onIncremental('Note format does not support incremental checkpoint proof');
+        else {
+          noteAnchor = proof.anchor;
+          const unchanged = new Map();
+          candidates.forEach((candidate, i) => {
+            for (const page of proof.results[i].unchangedPages) {
+              if (page < candidate.pages.length && !unchanged.has(page)) unchanged.set(page, pageRecord(candidate, page));
+            }
+          });
+          onIncremental(`${proof.results.map(item => item.reason).join('; ')}; reusing ${unchanged.size} of ${proof.pageCount} pages`);
+          if (unchanged.size) reusePages = unchanged;
+        }
+      }
     }
   }
   if (proofAvailable && !noteAnchor) {
@@ -814,6 +854,7 @@ export async function scanCurrentNote(path, fileApi, commApi, noteApi, native, a
       checkpoint: savedCheckpoint,
       dateFormat,
       onTiming,
+      reusePages,
       onPageComplete: async () => {
         if (!geometryChanged) return;
         await checkCurrent('saving page geometry');

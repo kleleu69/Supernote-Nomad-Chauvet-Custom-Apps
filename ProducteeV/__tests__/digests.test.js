@@ -794,10 +794,13 @@ function anchoredCheckpoint() {
   };
 }
 
-test('a proved unchanged prefix resumes without re-reading it and removes later cached records', async () => {
+const proofOf = (unchangedPages, pageCount = 3, anchor = newAnchor, reason = 'verified') =>
+  ({anchor, pageCount, results: [{reason, unchangedPages}]});
+
+test('verified unchanged pages are reused without reading them while changed pages and their stale records are rescanned', async () => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(async () => ({reusablePages: 1, pageCount: 3, reason: 'verified'})),
+    compareCheckpointAnchors: jest.fn(async () => proofOf([0])),
     captureCheckpointAnchor: jest.fn(async () => newAnchor),
   };
   const saved = [];
@@ -807,20 +810,45 @@ test('a proved unchanged prefix resumes without re-reading it and removes later 
     {checkpoint: anchoredCheckpoint(), checkpointProof, onIncremental,
       onCheckpoint: async snapshot => saved.push(snapshot)});
   expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([1, 2]);
-  expect(checkpointProof.compareCheckpointAnchor).toHaveBeenCalledWith('/test.note', oldAnchor.length, oldAnchor.digest);
-  expect(saved[0]).toMatchObject({revision: 'revision', noteAnchor: newAnchor,
+  expect(checkpointProof.compareCheckpointAnchors).toHaveBeenCalledWith('/test.note', [oldAnchor]);
+  expect(checkpointProof.captureCheckpointAnchor).not.toHaveBeenCalled();
+  expect(saved[1]).toMatchObject({revision: 'revision', noteAnchor: newAnchor,
     pages: [{page: 0, text: 'Verified page'}], headings: [{page: 0, text: 'Heading'}],
     dateLines: [], referenceLines: [], warnings: []});
   expect(digest.noteAnchor).toEqual(newAnchor);
-  expect(onIncremental).toHaveBeenCalledWith('verified; retaining 1 completed pages');
+  expect(digest.pages[1].text).not.toBe('Changed page');
+  expect(onIncremental).toHaveBeenCalledWith('verified; reusing 1 of 3 pages');
 });
 
-test('a complete older index can supply a proved prefix after a note changes', async () => {
+test('unchanged pages after a changed page are reused with their warnings and renumbered records intact', async () => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const previous = {
+    ...anchoredCheckpoint(), pages: [...anchoredCheckpoint().pages, {page: 2, text: 'Later page'}],
+    headings: [...anchoredCheckpoint().headings, {page: 2, text: 'Later heading'}],
+    dateTitles: [{page: 2, x: 5, y: 9, width: 40, height: 12, text: 'Later heading'}],
+    referenceLines: [{page: 2, text: 'Later reference #9'}],
+    warnings: [{page: 2, parts: ['symbols: kept warning']}],
+  };
+  const checkpointProof = {
+    compareCheckpointAnchors: jest.fn(async () => proofOf([0, 2])),
+    captureCheckpointAnchor: jest.fn(),
+  };
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    undefined, previous, false, undefined, undefined, undefined, {checkpointProof});
+  expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([1]);
+  expect(digest.pages.map(page => page.text)).toEqual(['Verified page', 'Middle body', 'Later page']);
+  expect(digest.headings).toEqual([{page: 0, text: 'Heading'}, {page: 2, text: 'Later heading'}]);
+  expect(digest.dateTitles).toEqual([{page: 2, x: 5, y: 9, width: 40, height: 12, text: 'Later heading'}]);
+  expect(digest.referenceLines).toEqual([{page: 2, text: 'Later reference #9'}]);
+  expect(digest.warnings).toEqual([{page: 2, parts: ['symbols: kept warning']}]);
+});
+
+test('a complete older index can supply verified pages after a note changes', async () => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
   const old = anchoredCheckpoint();
   const previous = {...old, pages: [...old.pages, {page: 2, text: 'Later page'}]};
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(async () => ({reusablePages: 2, pageCount: 3, reason: 'verified'})),
+    compareCheckpointAnchors: jest.fn(async () => proofOf([0, 1])),
     captureCheckpointAnchor: jest.fn(async () => newAnchor),
   };
   await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
@@ -828,11 +856,32 @@ test('a complete older index can supply a proved prefix after a note changes', a
   expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([2]);
 });
 
-test('a proved prefix can resume when a page was added', async () => {
+test('a newer partial checkpoint and an older complete index are both verified against one snapshot', async () => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const partial = {...anchoredCheckpoint(), pages: [{page: 0, text: 'Fresh page'}],
+    headings: [], dateLines: [], dateTitles: [], referenceLines: [], warnings: []};
+  const completeAnchor = {length: '150', digest: 'c'.repeat(64)};
+  const previous = {...anchoredCheckpoint(), noteAnchor: completeAnchor,
+    pages: [{page: 0, text: 'Stale page'}, {page: 1, text: 'Older middle'}, {page: 2, text: 'Older end'}],
+    headings: [], dateLines: [], dateTitles: [], referenceLines: [], warnings: []};
+  const checkpointProof = {
+    compareCheckpointAnchors: jest.fn(async () => ({anchor: newAnchor, pageCount: 3, results: [
+      {reason: 'verified', unchangedPages: [0]}, {reason: 'verified', unchangedPages: [0, 2]},
+    ]})),
+    captureCheckpointAnchor: jest.fn(),
+  };
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    undefined, previous, false, undefined, undefined, undefined, {checkpoint: partial, checkpointProof});
+  expect(checkpointProof.compareCheckpointAnchors).toHaveBeenCalledWith('/test.note', [oldAnchor, completeAnchor]);
+  expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([1]);
+  expect(digest.pages.map(page => page.text)).toEqual(['Fresh page', 'Middle body', 'Older end']);
+});
+
+test('a proved page can resume when a page was added', async () => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
   fileApi.getNoteTotalPageNum.mockResolvedValue(ok(4));
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(async () => ({reusablePages: 3, pageCount: 4, reason: 'verified'})),
+    compareCheckpointAnchors: jest.fn(async () => proofOf([0, 1, 2], 4)),
     captureCheckpointAnchor: jest.fn(async () => newAnchor),
   };
   await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
@@ -841,23 +890,24 @@ test('a proved prefix can resume when a page was added', async () => {
   expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([2, 3]);
 });
 
-test.each(['changed bytes', 'forced refresh'])('%s does not reuse an old page prefix', async reason => {
+test.each(['changed bytes', 'forced refresh'])('%s does not reuse old pages', async reason => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(async () => ({reusablePages: 0, pageCount: 3, reason: 'changed bytes'})),
+    compareCheckpointAnchors: jest.fn(async () => proofOf([], 3, newAnchor, 'changed bytes')),
     captureCheckpointAnchor: jest.fn(async () => newAnchor),
   };
   await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
     undefined, undefined, reason === 'forced refresh', undefined, undefined, undefined,
     {checkpoint: anchoredCheckpoint(), checkpointProof});
   expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([0, 1, 2]);
-  if (reason === 'forced refresh') expect(checkpointProof.compareCheckpointAnchor).not.toHaveBeenCalled();
+  if (reason === 'forced refresh') expect(checkpointProof.compareCheckpointAnchors).not.toHaveBeenCalled();
 });
 
 test('unsupported note formats fall back to a full scan without a checkpoint anchor', async () => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(async () => ({reusablePages: 0, pageCount: 0, reason: 'unsupported note format'})),
+    compareCheckpointAnchors: jest.fn(async () => ({anchor: null, pageCount: 0,
+      results: [{reason: 'unsupported note format', unchangedPages: []}]})),
     captureCheckpointAnchor: jest.fn(async () => null),
   };
   const onIncremental = jest.fn();
@@ -869,21 +919,49 @@ test('unsupported note formats fall back to a full scan without a checkpoint anc
   expect(onIncremental).toHaveBeenCalledWith('Note format does not support incremental checkpoint proof');
 });
 
+test('a failed incremental proof falls back to a complete scan instead of failing the index', async () => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const checkpointProof = {
+    compareCheckpointAnchors: jest.fn(async () => { throw new Error('Note changed while reading checkpoint proof'); }),
+    captureCheckpointAnchor: jest.fn(async () => newAnchor),
+  };
+  const onIncremental = jest.fn();
+  const digest = await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    undefined, undefined, false, undefined, undefined, undefined,
+    {checkpoint: anchoredCheckpoint(), checkpointProof, onIncremental});
+  expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([0, 1, 2]);
+  expect(onIncremental).toHaveBeenCalledWith('Incremental reuse unavailable: Note changed while reading checkpoint proof');
+  expect(digest.noteAnchor).toEqual(newAnchor);
+});
+
+test.each([
+  ['out-of-range page', proofOf([3])],
+  ['missing results', {anchor: newAnchor, pageCount: 3, results: []}],
+  ['malformed anchor', proofOf([0], 3, {length: 'x', digest: 'y'})],
+])('a malformed incremental proof (%s) is rejected before any page is reused', async (_name, proof) => {
+  const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
+  const checkpointProof = {compareCheckpointAnchors: jest.fn(async () => proof), captureCheckpointAnchor: jest.fn()};
+  await expect(scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
+    undefined, undefined, false, undefined, undefined, undefined,
+    {checkpoint: anchoredCheckpoint(), checkpointProof})).rejects.toThrow('Invalid ProducteeV note checkpoint proof');
+  expect(fileApi.getElements).not.toHaveBeenCalled();
+});
+
 test('an unchanged checkpoint with an anchor resumes without hashing the note again', async () => {
   const {fileApi, commApi, noteApi, native} = resumableNoteFixture();
-  const checkpointProof = {compareCheckpointAnchor: jest.fn(), captureCheckpointAnchor: jest.fn()};
+  const checkpointProof = {compareCheckpointAnchors: jest.fn(), captureCheckpointAnchor: jest.fn()};
   await scanCurrentNote('/test.note', fileApi, commApi, noteApi, native, () => 0,
     undefined, undefined, false, undefined, undefined, undefined,
     {checkpoint: {...anchoredCheckpoint(), revision: 'revision'}, checkpointProof});
   expect(fileApi.getElements.mock.calls.map(([page]) => page)).toEqual([2]);
-  expect(checkpointProof.compareCheckpointAnchor).not.toHaveBeenCalled();
+  expect(checkpointProof.compareCheckpointAnchors).not.toHaveBeenCalled();
   expect(checkpointProof.captureCheckpointAnchor).not.toHaveBeenCalled();
 });
 
 test('a note revision change during proof capture is not published as a checkpoint', async () => {
   const {fileApi, commApi, noteApi, native} = currentNoteFixture();
   const checkpointProof = {
-    compareCheckpointAnchor: jest.fn(),
+    compareCheckpointAnchors: jest.fn(),
     captureCheckpointAnchor: jest.fn(async () => {
       native.noteRevision.mockResolvedValue('new revision');
       return newAnchor;

@@ -6,6 +6,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
@@ -43,6 +44,43 @@ class SavedOcrModule(context: ReactApplicationContext) : ReactContextBaseJavaMod
                     putInt("reusablePages", proof.reusablePages)
                     putInt("pageCount", proof.pageCount)
                     putString("reason", proof.reason)
+                })
+            } catch (error: Exception) {
+                promise.reject("CHECKPOINT_PROOF_FAILED", "Could not compare note checkpoint proof: ${error.message}", error)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun compareCheckpointAnchors(path: String, anchors: ReadableArray, promise: Promise) {
+        checkpointExecutor.execute {
+            try {
+                require(path.endsWith(".note", ignoreCase = true)) { "Expected a Supernote note" }
+                val requested = (0 until anchors.size()).map { index ->
+                    val anchor = anchors.getMap(index) ?: throw IllegalArgumentException("Invalid note checkpoint anchor")
+                    NoteCheckpointProof.Anchor(
+                        anchor.getString("length")?.toLong() ?: throw IllegalArgumentException("Invalid note checkpoint anchor"),
+                        anchor.getString("digest") ?: throw IllegalArgumentException("Invalid note checkpoint anchor"))
+                }
+                val proof = NoteCheckpointProof.compareAll(File(path), requested)
+                promise.resolve(Arguments.createMap().apply {
+                    putInt("pageCount", proof.pageCount)
+                    proof.anchor?.let {
+                        putMap("anchor", Arguments.createMap().apply {
+                            putString("length", it.length.toString())
+                            putString("digest", it.digest)
+                        })
+                    }
+                    putArray("results", Arguments.createArray().apply {
+                        for (result in proof.results) {
+                            pushMap(Arguments.createMap().apply {
+                                putString("reason", result.reason)
+                                putArray("unchangedPages", Arguments.createArray().apply {
+                                    result.unchangedPages.forEach { pushInt(it) }
+                                })
+                            })
+                        }
+                    })
                 })
             } catch (error: Exception) {
                 promise.reject("CHECKPOINT_PROOF_FAILED", "Could not compare note checkpoint proof: ${error.message}", error)
