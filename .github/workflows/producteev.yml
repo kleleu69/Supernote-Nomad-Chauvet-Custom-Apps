@@ -1,0 +1,53 @@
+name: ProducteeV CI
+
+on:
+  push:
+    branches: ["main", "copilot/**"]
+    paths: ["ProducteeV/**", ".github/workflows/producteev.yml"]
+  pull_request:
+    paths: ["ProducteeV/**", ".github/workflows/producteev.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Lint, test and bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ProducteeV
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ProducteeV/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run Jest tests
+        run: npm test
+
+      # Same bundler invocation as buildPlugin.sh, without the Gradle/APK steps.
+      - name: Build Android JS bundle
+        run: >-
+          npx react-native bundle
+          --entry-file index.js
+          --platform android
+          --dev false
+          --bundle-output build/index.android.bundle
+          --assets-dest build/assets
+
+      - name: Upload JS bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: producteev-js-bundle
+          path: ProducteeV/build/
+          retention-days: 14
