@@ -1,9 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
     Build and ADB-install Supernote Nomad custom apps.
 
 .PARAMETER App
-    Which app to install: icloud | gantt | classwiz | github | all
+    Which app to install: icloud | gantt | classwiz | cfx9960gt | github | all
     Default: icloud
 
 .PARAMETER Variant
@@ -26,7 +26,7 @@
 #>
 
 param(
-    [ValidateSet("icloud", "gantt", "classwiz", "github", "all")]
+    [ValidateSet("icloud", "gantt", "classwiz", "cfx9960gt", "github", "all")]
     [string]$App = "icloud",
 
     [ValidateSet("debug", "release")]
@@ -60,9 +60,10 @@ Write-Host "Using ADB: $adb" -ForegroundColor Cyan
 
 # ── App definitions ──────────────────────────────────────────────────────────
 $apps = @{
-    icloud  = @{ dir = "icloud-android";     apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
+    icloud  = @{ dir = "applefiles-icloud-android"; apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
     gantt   = @{ dir = "ganttproject";        apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
     classwiz = @{ dir = "classwiz-calculator"; apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
+    cfx9960gt = @{ dir = "cfx9960gt-calculator"; apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
     github  = @{ dir = "github-client";       apk = "app/build/outputs/apk/$Variant/app-$Variant.apk" }
 }
 
