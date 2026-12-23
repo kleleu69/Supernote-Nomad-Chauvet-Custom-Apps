@@ -291,6 +291,64 @@ Skip build and install an already-built APK variant:
 powershell -ExecutionPolicy Bypass -File .\adb-install.ps1 -App classwiz -Variant debug -Build false
 ```
 
+### Install over Wi-Fi
+
+Wi-Fi is an alternative to USB for APK installation. Both laptop and Supernote
+must be on the same trusted network, with ADB connections allowed between
+them. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+on the laptop and allow sideloading on the Supernote. Bluetooth is not an ADB
+transport supported by this helper.
+
+If the device exposes **Wireless debugging** in Android Developer options,
+enable it and pair once using the pairing address and code shown on the device:
+
+```powershell
+adb pair PAIRING_IP:PAIRING_PORT
+```
+
+Then use the **IP address and port for connecting** shown on the Wireless
+debugging screen (the connection port can differ from the pairing port):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\adb-install.ps1 -App classwiz -Build false -WifiAddress 192.168.1.42:37001
+```
+
+If that menu is unavailable, a USB connection can enable legacy ADB over
+Wi-Fi. **This is not a secure pairing mechanism:** traffic is unencrypted,
+and other devices on the network may be able to access the Supernote without
+authorization. A Wi-Fi password does not protect against other users of the
+same network. Prefer USB or paired Wireless debugging.
+
+To proceed on a trusted network, connect USB, enable USB debugging and accept
+the authorization prompt if one appears. Find the Supernote's Wi-Fi IP address
+in its network settings. Substitute that address below; port 5555 is used when
+no port is specified. The helper displays a warning and requires you to type
+`YES` before enabling legacy Wi-Fi ADB.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\adb-install.ps1 -App classwiz -Build false -WifiAddress 192.168.1.42 -EnableWifi
+```
+
+For unattended use only, add `-AcceptInsecureWifi` to acknowledge the same risk
+without the prompt. This does not secure the connection.
+
+The install is directed to Wi-Fi even while the USB cable remains connected.
+After setup, unplug USB and omit `-EnableWifi` on subsequent installs while
+TCP/IP debugging remains enabled. If multiple USB devices are connected, add
+`-Device USB_SERIAL` to select one; find serials with `adb devices -l` before
+enabling TCP/IP. A restart or network change may require reconnecting or
+repeating setup.
+
+USB-assisted TCP/IP debugging exposes a legacy ADB listener on the network.
+When finished,
+connect the USB cable and run `adb -s 192.168.1.42:5555 usb` with the actual
+Wi-Fi address to return ADB to USB mode; USB ADB may not be available while
+TCP/IP mode is active. If the Wi-Fi connection is unavailable, restart the device
+and check that USB debugging is working. For paired wireless debugging, disable
+Wireless debugging in the device settings when finished. Do not expose ADB to
+the internet. See the [Android ADB Wi-Fi instructions](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)
+for connection troubleshooting.
+
 ## iCloud Drive browser app
 
 The Android app is now the primary path: it opens iCloud Drive directly in the Supernote browser shell and keeps the authenticated session in the app itself.
