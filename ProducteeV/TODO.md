@@ -20,6 +20,14 @@ Re-run these after any change to indexing, geometry or digest code:
 
 Behavior currently implemented but not confirmed on the Nomad:
 
+- [ ] 2.0 incremental indexing: after editing one page by hand, only that page (plus pages
+      whose own metadata changed) is rescanned; Recent, References and headlines of
+      other pages stay identical (compare the `reusedPages` count in the diagnostic log).
+      Reuse after merely navigating between pages was observed on 2.0.0 (79 pages reused)
+- [ ] 2.0 after a page is inserted, moved or erased, the shifted pages are rescanned
+      and no stale entries remain
+- [ ] 2.0 after Supernote cloud sync of the note, indexing either reuses pages or
+      falls back to a complete scan without errors
 - [ ] Event-driven To-Do synchronization on provider changes
 - [ ] Task refresh when opening the panel
 - [ ] Note context and reminders checked while writing (no background polling)

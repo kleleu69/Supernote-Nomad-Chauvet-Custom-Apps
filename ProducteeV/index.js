@@ -290,8 +290,10 @@ async function updateNoteDigests(path, force = false) {
       previousIndex, force, (page, squares) => reconcileTaskSquares(path, page, squares, note),
       () => assertNoteScope(note),
       (page, warning) => blog(`[digest warning] page ${page + 1}: ${warning}`),
-      // Cross-revision prefix reuse remains disabled until real edit and sync validation.
-      {checkpoint, onCheckpoint: async snapshot => {
+      // Unchanged pages are reused only after native verification that the earlier note bytes are intact.
+      {checkpoint, checkpointProof: NativeModules.SavedOcr,
+        onIncremental: message => blog(`[digest] ${message}`),
+        onCheckpoint: async snapshot => {
         await saveScanCheckpoint(path, snapshot);
         if (snapshot.pages.length === 1 || snapshot.pages.length % 10 === 0 ||
             snapshot.pages.length === snapshot.totalPages) {
@@ -300,7 +302,7 @@ async function updateNoteDigests(path, force = false) {
         if (snapshot.pages.length) await refreshSummary(snapshot);
       },
         contentVersion: () => noteContentVersion, dateFormat: await loadDateFormat(),
-        onTiming: (page, timing) => blog(`[digest timing] ${page} pages: fetch=${timing.fetch}ms size=${timing.size}ms detection=${timing.detection}ms OCR=${timing.ocr}ms checkpoint=${timing.checkpoint}ms`)},
+        onTiming: (page, timing) => blog(`[digest timing] ${page} pages: fetch=${timing.fetch}ms size=${timing.size}ms detection=${timing.detection}ms OCR=${timing.ocr}ms checkpoint=${timing.checkpoint}ms reusedPages=${timing.reused}`)},
     );
     await assertActiveNote(note);
     await saveDigest(path, digest);

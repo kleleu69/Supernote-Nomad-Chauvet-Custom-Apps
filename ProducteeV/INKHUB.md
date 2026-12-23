@@ -1,4 +1,4 @@
-# ProducteeV 1.4.20 - InkHub submission
+# ProducteeV 2.0.1 - InkHub submission
 
 Prepared for manual submission, not submitted or approved by InkHub.
 Check the current InkHub form's field limits and requirements before uploading.
@@ -6,14 +6,14 @@ Check the current InkHub form's field limits and requirements before uploading.
 ## Listing fields
 
 - **Name:** ProducteeV
-- **Version:** 1.4.20
-- **Build:** 56, Release
+- **Version:** 2.0.1
+- **Build:** 65, Release
 - **Suggested category:** Productivity
 - **Author:** kleleu69
 - **License:** MIT; retain the included original copyright notice.
 - **Device:** Supernote Nomad with plugin-enabled Chauvet firmware.
 - **Source and support:** https://github.com/kleleu69/Supernote-Nomad-Chauvet-Custom-Apps
-- **Plugin package:** `ProducteeV-1.4.20.snplg`
+- **Plugin package:** `ProducteeV-2.0.1.snplg`
 - **Icon:** [assets/icon.png](assets/icon.png)
 - **Presentation cover:** [assets/inkhub-cover.png](assets/inkhub-cover.png), 1404 x 1872 pixels.
 
@@ -57,9 +57,31 @@ to its left appears only while the panel is displayed in Notes and opens
 Main menu, which contains the Floating icon option. The shortcut is 20% smaller.
 ProducteeV opens on Tasks. Navigation follows Tasks, Recent, References,
 Summary. Features refresh in that order without opening their tabs.
-Unchanged notes reuse their saved index and interrupted scans resume.
+Unchanged notes reuse their saved index, interrupted scans resume, and edited
+notes rescan only their changed pages.
 The shortcut and note processing are available only in the foreground Notes
 editor. Every feature, including task totals, follows the active note.
+
+### What's new in 2.0.1
+
+- Navigating to another page in a note no longer prevents unchanged pages from
+  being reused; only real changes to shared note settings (such as the
+  recognition language) force a complete rescan.
+- Straightening a rectangle, hash or task square no longer aborts the scan: when
+  the host saves the change immediately, ProducteeV adopts the new note revision
+  only after natively proving that, among the pages already processed, only pages
+  it wrote itself have changed. Any other change still stops the scan.
+
+### What's new in 2.0.0
+
+- Incremental indexing: after a note changes, ProducteeV verifies that all earlier
+  bytes of the note file are intact, compares each page's own metadata, and rescans
+  only edited, moved or added pages. Unchanged pages reuse their saved headlines,
+  dates, references and warnings without page reads or handwriting recognition.
+  Any unverifiable change falls back to the previous full, safe scan.
+- Interrupted scans and partial checkpoints can now be combined with the last
+  complete index, so progress is no longer lost when the note is edited.
+- Timing diagnostics report how many pages were reused.
 
 ### What's new in 1.4.20
 
@@ -254,7 +276,7 @@ The normal package does not reset users' indexes or tasks.
 ## Maintainer checklist
 
 - Verify `SHA256SUMS.txt` against the extracted upload-kit files.
-- Upload `ProducteeV-1.4.20.snplg`; use the included listing and artwork.
+- Upload `ProducteeV-2.0.1.snplg`; use the included listing and artwork.
 - Confirm InkHub's current compatibility, policy and any signing requirements;
   this kit does not assert store acceptance or a production signing identity.
 - If linking source, publish the corresponding local source changes first;

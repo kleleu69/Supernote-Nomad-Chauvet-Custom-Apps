@@ -1,6 +1,6 @@
 {
   "name": "ProducteeV",
-  "version": "1.4.20",
+  "version": "2.0.1",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
