@@ -11,6 +11,8 @@ internal object NoteCheckpointProof {
     private val titleKey = Regex("TITLE_([0-9]{4})[0-9]{8,}")
     private val outgoingLinkKey = Regex("LINKO_([0-9]{4})[0-9]{16}")
     private val digestPattern = Regex("[0-9a-f]{64}")
+    private const val FILE_FEATURE = "FILE_FEATURE"
+    private val viewState = Regex("<FINALOPERATION_(?:PAGE|LAYER):[^>]*>")
 
     data class Anchor(val length: Long, val digest: String)
     data class Comparison(val reusablePages: Int, val pageCount: Int, val reason: String)
@@ -27,30 +29,86 @@ internal object NoteCheckpointProof {
     }
 
     fun compare(file: File, anchor: Anchor): Comparison = stableRead(file) { input, length ->
-        require(anchor.length >= SIGNATURE.length + 8 && digestPattern.matches(anchor.digest)) {
-            "Invalid note checkpoint anchor"
-        }
+        require(validAnchor(anchor)) { "Invalid note checkpoint anchor" }
         try {
             val current = footer(input, length)
             if (anchor.length > length || digest(input, anchor.length) != anchor.digest) {
                 Comparison(0, current.pageCount, "existing note bytes changed")
             } else {
-                val previous = footer(input, anchor.length)
-                var reusable = minOf(previous.pageCount, current.pageCount)
-                for (key in previous.tags.keys + current.tags.keys) {
-                    if (previous.tags[key] == current.tags[key]) continue
-                    val page = changedPage(key)
-                    if (page == null || page > maxOf(previous.pageCount, current.pageCount)) {
-                        reusable = 0
-                        break
-                    }
-                    reusable = minOf(reusable, page - 1)
-                }
-                Comparison(reusable, current.pageCount, "verified append-only note prefix")
+                val unchanged = unchangedPages(input, footer(input, anchor.length), current)
+                Comparison(unchanged.indices.firstOrNull { unchanged[it] != it } ?: unchanged.size,
+                    current.pageCount, "verified append-only note prefix")
             }
         } catch (_: UnsupportedFormat) {
             Comparison(0, 0, "unsupported note format")
         }
+    }
+
+    /**
+     * Compares several earlier anchors against one stable snapshot of the note and also anchors
+     * that same snapshot, so reuse decisions and the next baseline describe identical bytes.
+     */
+    data class PageProof(val unchangedPages: List<Int>, val reason: String)
+    data class SnapshotProof(val anchor: Anchor?, val pageCount: Int, val results: List<PageProof>)
+
+    fun compareAll(file: File, anchors: List<Anchor>): SnapshotProof = stableRead(file) { input, length ->
+        anchors.forEach { require(validAnchor(it)) { "Invalid note checkpoint anchor" } }
+        val current = try {
+            footer(input, length)
+        } catch (_: UnsupportedFormat) {
+            return@stableRead SnapshotProof(null, 0, anchors.map { PageProof(emptyList(), "unsupported note format") })
+        }
+        val usable = anchors.filter { it.length <= length }.map { it.length }
+        val digests = digests(input, usable + length)
+        val results = anchors.map { anchor ->
+            when {
+                anchor.length > length -> PageProof(emptyList(), "note is shorter than its checkpoint")
+                digests[anchor.length] != anchor.digest -> PageProof(emptyList(), "existing note bytes changed")
+                else -> try {
+                    PageProof(unchangedPages(input, footer(input, anchor.length), current), "verified append-only note prefix")
+                } catch (_: UnsupportedFormat) {
+                    PageProof(emptyList(), "unsupported note format")
+                }
+            }
+        }
+        SnapshotProof(Anchor(length, digests.getValue(length)), current.pageCount, results)
+    }
+
+    private fun validAnchor(anchor: Anchor) =
+        anchor.length >= SIGNATURE.length + 8 && digestPattern.matches(anchor.digest)
+
+    /** Zero-based pages whose own metadata is identical; any unattributable change invalidates every page. */
+    private fun unchangedPages(input: RandomAccessFile, previous: Footer, current: Footer): List<Int> {
+        val limit = maxOf(previous.pageCount, current.pageCount)
+        val changed = mutableSetOf<Int>()
+        for (key in previous.tags.keys + current.tags.keys) {
+            if (previous.tags[key] == current.tags[key]) continue
+            if (key == FILE_FEATURE && sameFileSettings(input, previous.tags[key], current.tags[key])) continue
+            val page = changedPage(key)
+            if (page == null || page > limit) return emptyList()
+            changed.add(page)
+        }
+        return (1..minOf(previous.pageCount, current.pageCount)).filter { it !in changed }.map { it - 1 }
+    }
+
+    /**
+     * The shared file block also records which page was last viewed, which changes when the user merely
+     * navigates. Every other shared setting (such as the recognition language) still invalidates all pages.
+     */
+    private fun sameFileSettings(input: RandomAccessFile, previous: String?, current: String?): Boolean {
+        val before = fileSettings(input, previous) ?: return false
+        return before == fileSettings(input, current)
+    }
+
+    private fun fileSettings(input: RandomAccessFile, address: String?): String? {
+        val location = address?.toLongOrNull() ?: return null
+        if (location < SIGNATURE.length || location > input.length() - 12) return null
+        input.seek(location)
+        val size = readU32(input)
+        if (size > MAX_BLOCK || location + 4 + size > input.length()) return null
+        val bytes = ByteArray(size.toInt())
+        input.readFully(bytes)
+        return String(bytes, Charsets.ISO_8859_1).replace(viewState, "")
     }
 
     private data class Footer(val tags: Map<String, String>, val pageCount: Int)
@@ -110,18 +168,25 @@ internal object NoteCheckpointProof {
     private fun readU32(input: RandomAccessFile): Long =
         Integer.toUnsignedLong(Integer.reverseBytes(input.readInt()))
 
-    private fun digest(input: RandomAccessFile, length: Long): String {
+    private fun digest(input: RandomAccessFile, length: Long): String = digests(input, listOf(length)).getValue(length)
+
+    /** SHA-256 of each requested prefix length, computed in one pass over the note. */
+    private fun digests(input: RandomAccessFile, lengths: List<Long>): Map<Long, String> {
         input.seek(0)
         val hash = MessageDigest.getInstance("SHA-256")
         val bytes = ByteArray(64 * 1024)
-        var remaining = length
-        while (remaining > 0) {
-            val read = input.read(bytes, 0, minOf(bytes.size.toLong(), remaining).toInt())
-            if (read < 0) throw IllegalStateException("Note changed while reading checkpoint proof")
-            hash.update(bytes, 0, read)
-            remaining -= read
+        val results = HashMap<Long, String>()
+        var position = 0L
+        for (target in lengths.distinct().sorted()) {
+            while (position < target) {
+                val read = input.read(bytes, 0, minOf(bytes.size.toLong(), target - position).toInt())
+                if (read < 0) throw IllegalStateException("Note changed while reading checkpoint proof")
+                hash.update(bytes, 0, read)
+                position += read
+            }
+            results[target] = (hash.clone() as MessageDigest).digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
-        return hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return results
     }
 
     private inline fun <T> stableRead(file: File, read: (RandomAccessFile, Long) -> T): T {

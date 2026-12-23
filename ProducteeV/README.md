@@ -1,6 +1,7 @@
 # ProducteeV — behavior reference
 
-This file documents the on-device-tested behavior of ProducteeV 1.4.20.
+This file documents the behavior of ProducteeV 2.0.1 (on-device verification of the
+2.0 incremental indexing is tracked in [TODO.md](TODO.md); the rest was tested on 1.4.20).
 It was moved verbatim from the root README so that file stays a short overview.
 Runtime behavior is validated live on the Supernote Nomad; see [TODO.md](TODO.md)
 for the open verification list and [INKHUB.md](INKHUB.md) for submission details.
@@ -30,7 +31,7 @@ event-driven synchronization; opening the panel also refreshes tasks. Note
 context and reminders are checked while writing rather than polled in the
 background. These behaviors need verification on a device.
 
-ProducteeV **1.4.20** runs only while the Notes editor is in the foreground.
+ProducteeV **2.0.1** runs only while the Notes editor is in the foreground.
 Tasks, totals, references, dates and Summary belong to the active note;
 tasks from other notes are retained but are not displayed or synchronized here.
 It builds indexes for the current note when it is opened in
@@ -43,8 +44,15 @@ It saves the active note before reading and stops a scan if pen activity,
 the active note, or the on-disk revision changes during indexing.
 Completed pages are checkpointed atomically per note, including OCR, headlines,
 references, boxed dates and warnings. Reopening ProducteeV on an unchanged note resumes
-at the next unfinished page, even after a plugin restart. Changed revisions or
-page counts restart safely; **Refresh index** also discards saved progress.
+at the next unfinished page, even after a plugin restart. When a note has changed
+since its last index or checkpoint, ProducteeV verifies natively that every earlier
+byte of the note file is intact and compares each page's own metadata. Pages whose
+metadata is identical keep their saved results with no page read or OCR; only edited,
+moved or added pages are scanned again. Any other change to the file, an unsupported
+format or a failed check restarts the scan safely from the first page; **Refresh index**
+also discards saved progress. Straightening a shape changes the note revision itself;
+the new revision is adopted only when the native comparison proves that, among the
+pages already processed, only pages ProducteeV wrote have changed.
 After switching apps, reopen ProducteeV to resume retained progress; an automatic
 return-only wakeup depends on the host delivering foreground lifecycle events.
 Completed-page checkpoints refresh the visible dates and references while the
@@ -61,7 +69,9 @@ without selecting their tabs. Leaving Notes still cancels SDK work.
 Unchanged, successfully indexed notes reuse their persisted index without any
 page reads or OCR. Within a scan, identical handwriting selections are recognized
 only once; date OCR is limited to isolated box contents rather than recognizing
-every header again. Changes to a note trigger a new scan; **Refresh index**
+every header again. Changes to a note rescan only the pages whose own metadata
+changed (the first index of a note, or after any unverifiable change, still reads
+every page); **Refresh index**
 always bypasses the cache (also use it after changing recognition language).
 Progress updates after every page, and pen activity cancels further recognition.
 Strokes without readable sample points are left untouched and reported in the
